@@ -751,6 +751,42 @@ NVK's 96.6, 105.1, 101.0 and 69.1. Dispatch cost: KoreGP 94.9, 88.5,
 428.9; the 200 x 1000 KoreGP figure was 61 to 62 ns in the two windows
 before, so single runs of that shape move by nearly a factor of two.
 
+## Sixteenth window (2026-11-25 14:30, tree `754653d`)
+
+All steps passed, host restored. New in this window: `kgp_scene` correct
+on the card; **the layer on NVK on the card: 31 pass, 8 not expressible**,
+the same list as on the proprietary driver; the benchmarks as seven-run
+medians, three ways on the same NVK, executing.
+
+| ns per dispatch or draw, median (range) | Native | Layered | Plain Vulkan |
+|---|---|---|---|
+| dispatch, 2000 x 100 | 96.5 (90.2 - 113.7) | 661.0 (470.7 - 731.3) | 445.2 (442.7 - 480.3) |
+| dispatch, 200 x 1000 | 82.3 (60.8 - 96.8) | 533.1 (434.5 - 634.5) | 429.3 (428.9 - 482.1) |
+| draw, 2000 x 100 | 63.0 (56.5 - 81.5) | 175.5 (164.1 - 201.0) | 103.2 (99.8 - 107.4) |
+| draw, 500 x 1000 | 27.7 (23.2 - 36.0) | 100.0 (99.4 - 124.5) | 66.7 (61.9 - 73.5) |
+
+The scene, median of 200 frames, on the card:
+
+| Frame | | Native | Layered | Layered, `KGP_VK_CACHED=1` |
+|---|---|---|---|---|
+| 400 draws, heap of 1024 | record | 15.5 us | 50.8 us | 55.1 us |
+| | submit | 7.9 us | 869 us | 10.7 us |
+| | frame, to GPU idle | 90 us | 1016 us | 433 us |
+| 2000 draws, heap of 16384 | record | 79.2 us | 226 us | 227 us |
+| | submit | 8.2 us | 22.4 ms | 28.1 us |
+| | frame, to GPU idle | 250 us | 23.0 ms | 1777 us |
+
+Recording a textured frame costs about 3 times the CPU through the layer,
+on the card as on the shim. NVK's mapping is slow to read too (1.4 us per
+heap entry without the cached setting). The frame time with the cached
+setting is still 5 to 7 times the native one with CPU time of well under
+0.3 ms in it; the rest is not attributed. Candidates: the GPU reading
+vertices and roots from system memory, the layer's wait, NVK's submit
+path. Do not quote the frame-time ratio until it is.
+
+Saxpy over 16M elements: 0.563 - 0.582 ms in every process, the first
+included; the slow first process did not occur in this window.
+
 ## The Vulkan layer (2026-11-25, no window)
 
 `libkoregp_vk.so` is the same header over Vulkan 1.3

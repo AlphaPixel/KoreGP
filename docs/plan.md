@@ -111,7 +111,9 @@ and layered, and seven-run medians in the benchmark scripts. Results in
 `results-n1.md`. It found that the layer's heap read costs 0.7 us per
 entry on the proprietary driver unless CPU-mapped memory is put in cached
 system memory (`KGP_VK_CACHED=1`). Offline suite 89. Next, in dependency
-order: the scene and the layer on the card (a window); a plain-Vulkan twin
+order: the scene and the layer on the card (done, sixteenth window:
+`results-n1.md`); attributing the layered frame time on the card (medium
+risk); a plain-Vulkan twin
 of the scene (medium risk, independent of the window); a loaded scene
 with depth and per-frame data (medium risk).
 
