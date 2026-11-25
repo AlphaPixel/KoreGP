@@ -42,6 +42,25 @@ idep_koregp = declare_dependency(
   include_directories : inc_koregp,
 )
 
+# The same header over any Vulkan 1.3 driver (the proposal's section 9):
+# for measuring the native frontend against a layer, and for running KoreGP
+# programs where there is no native backend. Goes through the system loader.
+dep_vulkan_loader = dependency('vulkan', required : false)
+if dep_vulkan_loader.found()
+  libkoregp_vk = shared_library(
+    'koregp_vk',
+    files('src/koregp_vk/kgp_vk.c'),
+    include_directories : [inc_koregp, inc_include],
+    dependencies : dep_vulkan_loader,
+    gnu_symbol_visibility : 'hidden',
+    install : true,
+  )
+  idep_koregp_vk = declare_dependency(
+    link_with : libkoregp_vk,
+    include_directories : inc_koregp,
+  )
+endif
+
 # KoreGP's own macro on Mesa's macro-processor simulator (tests/meson.build
 # runs it).
 kgp_mme_sim = executable(

@@ -118,6 +118,11 @@ foreach name, generated : kgp_tests
        depends : libnouveau_noop_drm_shim)
   test(name, exe, suite : ['koregp-hardware'])
   kgp_exes += {name : exe}
+  # The same program on the Vulkan layer (scripts/host/layered-suite.sh).
+  if dep_vulkan_loader.found()
+    executable(name + '_vk', [name + '.c', generated],
+               dependencies : idep_koregp_vk, install : true)
+  endif
 endforeach
 
 # The texture tests again with the untiled layout (the D4 probe needs both).
@@ -199,11 +204,18 @@ executable(
   dependencies : idep_koregp,
   install : true,
 )
+if dep_vulkan_loader.found()
+  executable(
+    'bench_gpu_vk',
+    ['bench_gpu.c', kgp_spv['saxpy'], kgp_spv['rootloop']],
+    dependencies : idep_koregp_vk,
+    install : true,
+  )
+endif
 
 # The same shaders through Vulkan on the NVK built alongside (the baseline
 # for correctness and, later, for dispatch cost). Goes through the system
 # Vulkan loader, pointed at this build's ICD only.
-dep_vulkan_loader = dependency('vulkan', required : false)
 if dep_vulkan_loader.found()
   kgp_vk_env = environment()
   kgp_vk_env.set('VK_DRIVER_FILES', _dev_icd.full_path())
@@ -299,6 +311,13 @@ if dep_vulkan_loader.found()
     'bench_dispatch',
     ['bench_dispatch.c', kgp_spv['saxpy']],
     dependencies : [idep_koregp, dep_vulkan_loader],
+    install : true,
+  )
+  # Its "kgp" mode on the layer; its "vk" mode is the same either way.
+  executable(
+    'bench_dispatch_vk',
+    ['bench_dispatch.c', kgp_spv['saxpy']],
+    dependencies : [idep_koregp_vk, dep_vulkan_loader],
     install : true,
   )
   test('no_bind_per_submit', find_program('sh'),

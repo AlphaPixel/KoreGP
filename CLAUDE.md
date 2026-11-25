@@ -47,6 +47,11 @@ wait-after-every-submit, VA bind log, force system memory, NAK assembly, NIR.
 `KGP_DEBUG=1` (or `validate`, to combine it with the others) is the
 validation mode: `src/koregp/kgp_validate.c` says what it checks.
 
+`scripts/host/layered-suite.sh` runs the same test programs on
+`libkoregp_vk.so` (KoreGP over Vulkan, `src/koregp_vk/`) on the proprietary
+driver; it needs no window and is always fine to run. A change to
+`kgp.h` has to be made in both libraries.
+
 Measure only on the release flavor (`KGP_FLAVOR=release build-mesa.sh`).
 `KGP_FLAVOR=asan` builds with sanitizers; run its programs through
 `kgp_offline`, not `meson test`.

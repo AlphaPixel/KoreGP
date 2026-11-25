@@ -19,7 +19,8 @@ Milestones here are named so they cannot be confused with the proposal's:
 
 ## State on 2026-11-25
 
-On hardware, fourteen windows (`results-n1.md`). The fourteenth
+On hardware, fifteen windows (`results-n1.md`); the fifteenth repeated
+the fourteenth on the same tree. The fourteenth
 (2026-11-25 11:26) passed every step, among them task shaders and the
 three no_api examples (the proposal's M2 exit test) for the first time,
 headless and on the monitor; nothing in the tree is now unverified on the
@@ -87,6 +88,21 @@ Next, in dependency order:
   false alarm). `kgp_validate` passed on the GPU in the ninth window.
   The NIR-injected bounds checks on heap indexing were added after it
   (2026-11-24) and are correct on the GPU (twelfth window).
+
+Added after the fifteenth window (2026-11-25): **the Vulkan layer**,
+`libkoregp_vk.so` (`src/koregp_vk/kgp_vk.c`, the proposal's section 9).
+The same header on any Vulkan 1.3 driver, written so that one KoreGP
+program can be measured native and layered. Every test program is built a
+second time against it (`<name>_vk`); `scripts/host/layered-suite.sh` runs
+them on the proprietary NVIDIA driver, which needs no window: 30 of 38
+correct, the other 8 being what Vulkan cannot express (split barriers,
+per-draw root pointers in a multi-draw, heap entries written by a shader)
+or tests of the native frontend's own shader checks. `layered-suite.sh
+bench` and `bench-nvk` are the measurements (`results-n1.md`). Not yet
+run: the layer on NVK on the card; the hardware suite has a `layered` step
+for the next window (risk: low for the host, medium that a layered test
+fails on NVK that passes on the proprietary driver). Offline suite
+unchanged at 88; the layer is clean under the sanitizers on the shim.
 
 Added after the thirteenth window (2026-11-25; 88 offline tests pass,
 also under `KGP_DEBUG=1`, and the new programs are clean under the
@@ -541,9 +557,14 @@ default. libkoregp.so now links most of NVK (the macro builders live in
 
 - SDK packaging (proposal M3).
 - AMD/RADV backend (the proposal's reference target; needs AMD hardware).
-- The layered Vulkan ICD, ICD loader, CMake config, vcpkg port (§9). The
-  shared SPIR-V root ABI (D5) is chosen so this stays possible: the test
-  shaders already run unchanged through Vulkan.
+- The ICD loader, CMake config, vcpkg port (§9). The layered library
+  itself exists (above); a loader is worth writing once a program has to
+  choose between the two at run time.
+- Wayland and X11 surfaces. Mesa's WSI code is tied to Vulkan objects, and
+  the host's desktop runs on the proprietary driver, so testing on nouveau
+  needs a compositor inside a window. High risk.
+- In the layer: presentation to a display, the validation mode, a heap of
+  more than 65536 entries.
 - Slang prelude. Tests use GLSL buffer references; add Slang when there is a
   user.
 

@@ -151,6 +151,10 @@ esac
 [ -z "$failed" ] ||
    STEP_TAIL=30 step dmesg_after sh -c 'sudo dmesg | grep -i -E "nouveau|gsp|fault" | tail -40'
 
+# KoreGP on the Vulkan layer (libkoregp_vk.so) on this NVK, on the card.
+# layered-suite.sh on its own runs it on the proprietary driver.
+STEP_TAIL=12 step layered env    VK_DRIVER_FILES="$KGP_PREFIX/share/vulkan/icd.d/nouveau_icd.x86_64.json"    "$KGP_REPO/scripts/host/layered-suite.sh"
+
 # N1 exit criterion, kernel's view: submits are DRM_NOUVEAU_EXEC (nr 0x52)
 # only; VM_BIND (nr 0x51) count does not grow with the number of submits.
 trace_submits() {   # <command buffers>: strace one benchmark run
@@ -185,7 +189,9 @@ if [ -x "$REL/bin/bench_dispatch" ]; then
          bench kgp 2000 100 || return 1
          bench vk 2000 100 2>/dev/null || return 1
       done
-      bench kgp 200 1000 && bench vk 200 1000 2>/dev/null
+      bench kgp 200 1000 && bench vk 200 1000 2>/dev/null &&
+      # The same program on the Vulkan layer, on the same NVK.
+      echo "layered: $(VK_DRIVER_FILES="$REL/share/vulkan/icd.d/nouveau_icd.x86_64.json"          LD_LIBRARY_PATH="$REL/lib/x86_64-linux-gnu"          "$REL/bin/bench_dispatch_vk" kgp 200 1000)"
    }
    STEP_TAIL=8 step bench run_bench
 
@@ -202,6 +208,7 @@ if [ -x "$REL/bin/bench_dispatch" ]; then
       # The shape of the offline table: the per-draw cost on its own.
       rel "$REL/bin/kgp_triangle" bench 500 1000 2>/dev/null || return 1
       rel "$REL/bin/vk_baseline" triangle bench 500 1000 2>/dev/null || return 1
+      echo "layered: $(rel "$REL/bin/kgp_triangle_vk" bench 500 1000 2>/dev/null)"
    }
    STEP_TAIL=8 step bench_draw run_bench_draw
 

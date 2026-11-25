@@ -722,6 +722,84 @@ The 1000-draw figures are higher for both than in the thirteenth window
 `strace`: 12 `VM_BIND` with 8 command buffers and 12 with 800 (27 and 819
 `EXEC`), unchanged.
 
+## Fifteenth window (2026-11-25 12:37): the same tree, for the owner to watch the monitor
+
+A display window on commit `1e75265`. Every step passed and the host was
+restored cleanly. The never-satisfied wait behaved as in the fourteenth
+window (killed after 10.36 s, the next submit refused, new processes
+fine).
+
+The owner watched the monitor: hello_triangle was a blue triangle on
+red, so the colour order reaching the panel is right, and the other two
+examples appeared as well. That is one person's look at a few seconds
+per example; no recording was made, so tearing and frame pacing are not
+checked beyond "nothing looked wrong".
+
+`bench_gpu` corrects the fourteenth window's reading of the slow first
+run: it is not a one-off. The first process after the swap reported best
+0.821 ms but median 4.974 ms for saxpy over 16M elements; the second and
+third processes 0.831 / 0.860 and 0.836 / 0.867 ms; the same workload
+last 0.653 / 0.658 ms. So some first processes run most of their
+iterations at about 5 ms (thirteenth and fifteenth windows) and some do
+not (twelfth, fourteenth); the following processes are never affected.
+Not explained; a GPU clock or power state that takes a while to leave
+after the driver swap is a guess, nothing here tests it.
+
+Draw cost: KoreGP 70.7, 70.0, 58.5 ns and 28.4 at 500 x 1000 against
+NVK's 96.6, 105.1, 101.0 and 69.1. Dispatch cost: KoreGP 94.9, 88.5,
+96.3 ns and 106.8 at 200 x 1000 against NVK's 450.4, 487.3, 450.4 and
+428.9; the 200 x 1000 KoreGP figure was 61 to 62 ns in the two windows
+before, so single runs of that shape move by nearly a factor of two.
+
+## The Vulkan layer (2026-11-25, no window)
+
+`libkoregp_vk.so` is the same header over Vulkan 1.3
+(`src/koregp_vk/kgp_vk.c`). `scripts/host/layered-suite.sh` runs the test
+programs on it, on the proprietary NVIDIA driver 580.159.03 with the
+desktop session live: **30 pass with their results checked on the GPU**
+(compute, indirect dispatch, specialization, copies in all five variants,
+the triangle in fourteen variants including mesh, task and MSAA, the
+textured quad, headless presentation, the three no_api examples). Eight
+are listed as not expressible and fail as expected:
+
+| Test | Why |
+|---|---|
+| `kgp_split` | Vulkan has no GPU-side wait on a value in memory |
+| `kgp_triangle multi`, `multigpu` | one set of push constants for all draws of a multi-draw |
+| `kgp_heap`, `kgp_heap linear` | the GPU writes two heap entries; descriptors are written by the CPU through the API |
+| `kgp_reject`, `kgp_validate`, `kgp_gfx_pipeline` | tests of the native frontend's shader checks and validation mode, which the layer does not have |
+
+The proprietary driver places no image in CPU-mapped memory, so there the
+layer gives a texture created over `KGP_MEMORY_DEFAULT` memory private
+memory of its own; the caller's range goes unused.
+
+Record cost, release build, three runs each (`layered-suite.sh
+bench-nvk`): the same benchmark source against the native library and
+against the layer, both on this build's NVK on the DRM shim, with the
+Vulkan twin beside them. Nothing executes on the shim; the recording code
+is what runs on the card.
+
+| | Native | On the layer, over NVK | Plain Vulkan on NVK |
+|---|---|---|---|
+| dispatch, 2000 x 100 | 49.5 - 58.7 ns | 373.5 - 409.5 ns | 332.6 - 345.4 ns |
+| dispatch, 200 x 1000 | 52.6 - 52.8 ns | 340.9 - 351.0 ns | 319.5 - 333.0 ns |
+| draw, 2000 x 100 | 30.1 - 38.5 ns | 142.0 - 148.2 ns | 80.7 - 86.0 ns |
+| draw, 500 x 1000 | 19.7 - 29.3 ns | 99.1 - 111.2 ns | 67.8 - 71.9 ns |
+
+On the proprietary driver (`layered-suite.sh bench`; noisy, the desktop
+is running on it): a dispatch through the layer 304 - 465 ns against
+281 - 377 ns for plain Vulkan; a draw 95 - 282 ns against 70 - 173 ns.
+Saxpy over 16M elements through the layer: 0.555 ms.
+
+What these do not show: the layer mirrors the texture heap into a
+descriptor set by reading all of it at every submit, and no benchmark
+here uses a texture. The layer's figures are a floor.
+
+An artefact worth knowing: on the shim `vkGetSemaphoreCounterValue` never
+advances, so a first version of the layer that used it to recycle command
+buffers never recycled any and recorded at 3,000 - 4,900 ns per dispatch,
+all of it page faults on fresh memory. It now uses a zero-timeout wait.
+
 ## Memory safety
 
 The `asan` flavor (AddressSanitizer + UBSan + leak check) runs every test
