@@ -95,6 +95,7 @@ The same header on any Vulkan 1.3 driver, written so that one KoreGP
 program can be measured native and layered. Every test program is built a
 second time against it (`<name>_vk`); `scripts/host/layered-suite.sh` runs
 them on the proprietary NVIDIA driver, which needs no window: 30 of 38
+(31 of 39 with `kgp_scene`)
 correct, the other 8 being what Vulkan cannot express (split barriers,
 per-draw root pointers in a multi-draw, heap entries written by a shader)
 or tests of the native frontend's own shader checks. `layered-suite.sh
@@ -103,6 +104,16 @@ run: the layer on NVK on the card; the hardware suite has a `layered` step
 for the next window (risk: low for the host, medium that a layered test
 fails on NVK that passes on the proprietary driver). Offline suite
 unchanged at 88; the layer is clean under the sanitizers on the shim.
+
+Added the same day: `tests/kgp_scene.c`, a frame instead of a loop (many
+objects, a texture each through the heap, pipeline changes), built native
+and layered, and seven-run medians in the benchmark scripts. Results in
+`results-n1.md`. It found that the layer's heap read costs 0.7 us per
+entry on the proprietary driver unless CPU-mapped memory is put in cached
+system memory (`KGP_VK_CACHED=1`). Offline suite 89. Next, in dependency
+order: the scene and the layer on the card (a window); a plain-Vulkan twin
+of the scene (medium risk, independent of the window); a loaded scene
+with depth and per-frame data (medium risk).
 
 Added after the thirteenth window (2026-11-25; 88 offline tests pass,
 also under `KGP_DEBUG=1`, and the new programs are clean under the

@@ -53,6 +53,17 @@ kgp_gpu_driver() {
 
 # Run a command on Mesa's nouveau DRM shim: the userspace driver sees a
 # TU104, nothing reaches a kernel driver, and nvidia stays bound.
+# <label> <command...>: the command seven times; median and range of the
+# figure after "record" in its output (the benchmarks' ns per draw or
+# dispatch). Fails if no run printed one.
+kgp_med() {
+   local label="$1"; shift
+   for _ in 1 2 3 4 5 6 7; do "$@" 2>/dev/null; done |
+   grep -o 'record [0-9.]*' | cut -d' ' -f2 | sort -n |
+   awk -v l="$label" '{ v[NR] = $1 } END { if (!NR) exit 1
+      printf "%-8s record: median %6.1f ns (min %.1f, max %.1f; %d runs)%s", l, v[int((NR + 1) / 2)], v[1], v[NR], NR, RS }'
+}
+
 kgp_offline() {
    # The sanitizer runtime has to come before any other preload. (For the
    # same reason `meson test` cannot run the asan flavor: run the installed

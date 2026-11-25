@@ -59,7 +59,7 @@ foreach name, file : {'tri_vs' : 'tri.vert', 'tri_ps' : 'tri.frag',
                       'tri_ms' : 'tri.mesh', 'tri_mesh_ps' : 'tri_mesh.frag',
                       'tri_ts' : 'tri.task',
                       'noapi_vs' : 'noapi.vert', 'noapi_ps' : 'noapi.frag',
-                      'noapi_cs' : 'noapi.comp',
+                      'noapi_cs' : 'noapi.comp', 'scene_ps' : 'scene.frag',
                       'bad_ps_push' : 'bad_ps_push.frag'}
   kgp_spv += {
     name : custom_target(
@@ -104,6 +104,7 @@ kgp_tests = {
   'kgp_noapi' : [kgp_spv['noapi_vs'], kgp_spv['noapi_ps'],
                  kgp_spv['noapi_cs']],
   'kgp_validate' : [kgp_spv['saxpy'], kgp_spv['heap_fetch']],
+  'kgp_scene' : [kgp_spv['tri_vs'], kgp_spv['scene_ps']],
 }
 
 kgp_exes = {}

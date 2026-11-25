@@ -10,6 +10,8 @@
 #                               the layer, and plain Vulkan, all three on
 #                               the same driver code
 #
+# KGP_VK_CACHED=1 puts CPU-mapped memory in cached system memory (kgp_vk.c,
+# kgpMalloc): the layer reads the texture heap at every submit.
 # KGP_VK_DEVICE picks the device by name (default NVIDIA, so that a software
 # rasterizer listed beside the GPU is not picked).
 set -u
@@ -19,23 +21,27 @@ unset KGP_TEST_OFFLINE
 
 run() { LD_LIBRARY_PATH="$KGP_PREFIX/lib/x86_64-linux-gnu" timeout 120 "$@"; }
 
+SCENES='200 400 64 1024|200 2000 256 16384'
+
 if [ "${1:-}" = bench ]; then
    REL="$KGP_ROOT/prefix-release"
    rel() { LD_LIBRARY_PATH="$REL/lib/x86_64-linux-gnu" "$@"; }
-   echo "== dispatch: KoreGP on the layer, then plain Vulkan, same driver"
-   for _ in 1 2 3; do
-      rel "$REL/bin/bench_dispatch_vk" kgp 2000 100
-      rel "$REL/bin/bench_dispatch_vk" vk 2000 100 2>/dev/null
+   for shape in "2000 100" "200 1000"; do
+      echo "dispatch, $shape:"
+      kgp_med layered rel "$REL/bin/bench_dispatch_vk" kgp $shape
+      kgp_med vulkan rel "$REL/bin/bench_dispatch_vk" vk $shape
    done
-   rel "$REL/bin/bench_dispatch_vk" kgp 200 1000
-   rel "$REL/bin/bench_dispatch_vk" vk 200 1000 2>/dev/null
-   echo "== draw: KoreGP on the layer, then plain Vulkan, same driver"
-   for _ in 1 2 3; do
-      rel "$REL/bin/kgp_triangle_vk" bench 2000 100 2>/dev/null
-      rel "$REL/bin/vk_baseline" triangle bench 2000 100 2>/dev/null
+   for shape in "2000 100" "500 1000"; do
+      echo "draw, $shape:"
+      kgp_med layered rel "$REL/bin/kgp_triangle_vk" bench $shape
+      kgp_med vulkan rel "$REL/bin/vk_baseline" triangle bench $shape
    done
-   rel "$REL/bin/kgp_triangle_vk" bench 500 1000 2>/dev/null
-   rel "$REL/bin/vk_baseline" triangle bench 500 1000 2>/dev/null
+   echo "$SCENES" | tr '|' '
+' | while read -r shape; do
+      echo "layered:"; rel "$REL/bin/kgp_scene_vk" $shape
+      echo "layered, KGP_VK_CACHED=1:"
+      KGP_VK_CACHED=1 rel "$REL/bin/kgp_scene_vk" $shape
+   done
    echo "== GPU time on the layer"
    rel "$REL/bin/bench_gpu_vk" saxpy
    exit 0
@@ -48,18 +54,22 @@ if [ "${1:-}" = bench-nvk ]; then
    export VK_DRIVER_FILES="$KGP_PREFIX/share/vulkan/icd.d/nouveau_icd.x86_64.json"
    B="$KGP_PREFIX/bin"
    for shape in "2000 100" "200 1000"; do
-      for _ in 1 2 3; do
-         echo "native:  $(kgp_offline "$B/bench_dispatch" kgp $shape 2>/dev/null)"
-         echo "layered: $(kgp_offline "$B/bench_dispatch_vk" kgp $shape 2>/dev/null)"
-         echo "vulkan:  $(kgp_offline "$B/bench_dispatch" vk $shape 2>/dev/null)"
-      done
+      echo "dispatch, $shape:"
+      kgp_med native kgp_offline "$B/bench_dispatch" kgp $shape
+      kgp_med layered kgp_offline "$B/bench_dispatch_vk" kgp $shape
+      kgp_med vulkan kgp_offline "$B/bench_dispatch" vk $shape
    done
    for shape in "2000 100" "500 1000"; do
-      for _ in 1 2 3; do
-         echo "native:  $(kgp_offline "$B/kgp_triangle" bench $shape 2>/dev/null)"
-         echo "layered: $(kgp_offline "$B/kgp_triangle_vk" bench $shape 2>/dev/null)"
-         echo "vulkan:  $(kgp_offline "$B/vk_baseline" triangle bench $shape 2>/dev/null)"
-      done
+      echo "draw, $shape:"
+      kgp_med native kgp_offline "$B/kgp_triangle" bench $shape
+      kgp_med layered kgp_offline "$B/kgp_triangle_vk" bench $shape
+      kgp_med vulkan kgp_offline "$B/vk_baseline" triangle bench $shape
+   done
+   # The frame time means nothing here: nothing executes on the shim.
+   echo "$SCENES" | tr '|' '
+' | while read -r shape; do
+      echo "native:";  kgp_offline "$B/kgp_scene" $shape | grep -v "frame "
+      echo "layered:"; kgp_offline "$B/kgp_scene_vk" $shape | grep -v "frame "
    done
    exit 0
 fi
@@ -110,6 +120,7 @@ t kgp_textured
 t kgp_present
 t kgp_noapi; t kgp_noapi compute; t kgp_noapi playground
 x "split barriers" kgp_split
+t kgp_scene 20
 
 echo
 echo "$pass passed, $fail failed, $na not expressible in Vulkan"

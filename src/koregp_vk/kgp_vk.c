@@ -248,11 +248,22 @@ kgpMalloc(KgpDevice dev, size_t bytes, size_t align, KGP_MEMORY type)
    const VkMemoryPropertyFlags local = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
    const VkMemoryPropertyFlags cached = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
    /* First choice, then what will do. */
-   const VkMemoryPropertyFlags want[3][2][2] = {
+   VkMemoryPropertyFlags want[3][2][2] = {
       [KGP_MEMORY_DEFAULT]  = { { host | local, cached }, { host, 0 } },
       [KGP_MEMORY_GPU]      = { { local, host }, { local, 0 } },
       [KGP_MEMORY_READBACK] = { { host | cached, 0 }, { host, 0 } },
    };
+   /* The layer reads the texture heap at every submit (heap_sync), and what
+    * a discrete GPU's driver maps for device-local memory is write-combined:
+    * reads of it take about 0.7 us per heap entry on the proprietary NVIDIA
+    * driver. KGP_VK_CACHED=1 puts all DEFAULT memory in cached system memory
+    * instead, which the GPU then reads across the bus. The layer cannot
+    * know which allocation will hold a heap, so it is one or the other.
+    */
+   if (getenv("KGP_VK_CACHED")) {
+      want[KGP_MEMORY_DEFAULT][0][0] = host | cached;
+      want[KGP_MEMORY_DEFAULT][0][1] = 0;
+   }
    a.mem_type = UINT32_MAX;
    for (unsigned pass = 0; pass < 2 && a.mem_type == UINT32_MAX; pass++) {
       for (uint32_t i = 0; i < dev->memprops.memoryTypeCount; i++) {

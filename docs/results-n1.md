@@ -756,7 +756,7 @@ before, so single runs of that shape move by nearly a factor of two.
 `libkoregp_vk.so` is the same header over Vulkan 1.3
 (`src/koregp_vk/kgp_vk.c`). `scripts/host/layered-suite.sh` runs the test
 programs on it, on the proprietary NVIDIA driver 580.159.03 with the
-desktop session live: **30 pass with their results checked on the GPU**
+desktop session live: **31 pass with their results checked on the GPU**
 (compute, indirect dispatch, specialization, copies in all five variants,
 the triangle in fourteen variants including mesh, task and MSAA, the
 textured quad, headless presentation, the three no_api examples). Eight
@@ -799,6 +799,72 @@ An artefact worth knowing: on the shim `vkGetSemaphoreCounterValue` never
 advances, so a first version of the layer that used it to recycle command
 buffers never recycled any and recorded at 3,000 - 4,900 ns per dispatch,
 all of it page faults on fresh memory. It now uses a zero-timeout wait.
+
+## A frame instead of a loop (2026-11-25, no window)
+
+`tests/kgp_scene.c`: one command buffer per frame, every draw with its own
+root structs and its own texture through the heap, four pipelines of one
+specialized shader changed every 25 draws; the last frame is read back and
+every object's colour checked. Generated geometry and flat 16x16 textures,
+no depth target: it stands for the API boundary, not for a renderer.
+Figures are medians over 200 frames, release build. The benchmark scripts
+now also run each record-cost benchmark seven times and print median and
+range (`kgp_med` in `env.sh`).
+
+Record and submit, CPU time per frame, on NVK on the DRM shim
+(`layered-suite.sh bench-nvk`):
+
+| Frame | | Native | On the layer, over NVK |
+|---|---|---|---|
+| 400 draws, 64 textures, heap of 1024 | record | 13.5 us | 49.8 us |
+| | submit | 2.4 us | 3.9 us |
+| 2000 draws, 256 textures, heap of 16384 | record | 64.1 us | 228.0 us |
+| | submit | 2.5 us | 17.6 us |
+
+Per draw that is 32 - 34 ns native and 114 - 125 ns layered: the loop
+benchmarks' ratio holds with textures and pipeline changes in. Native
+submit does not grow with the heap; the layer's does (it reads the heap).
+
+The layer on the proprietary driver, executing on the GPU, all objects
+correct (`layered-suite.sh bench`):
+
+| Frame | | Default | `KGP_VK_CACHED=1` |
+|---|---|---|---|
+| 400 draws, heap of 1024 | record | 62.5 us | 57.7 us |
+| | submit | 713 us | 6.9 us |
+| | frame, to GPU idle | 842 us | 148 us |
+| 2000 draws, heap of 16384 | record | 265 us | 259 us |
+| | submit | 11.4 ms | 24.5 us |
+| | frame, to GPU idle | 11.8 ms | 481 us |
+
+The default column is one cause: the driver's mapping of device-local
+memory is write-combined, and the layer reads the heap from it at every
+submit at about 0.7 us per entry. `KGP_VK_CACHED=1` puts all CPU-mapped
+`KGP_MEMORY_DEFAULT` memory in cached system memory instead (the GPU then
+reads vertices and roots across the bus). A layer cannot know which
+allocation will hold a heap, so it has to choose one for all of them; the
+native frontend never reads the heap. Quote the cached column for the
+layer; the default one is an avoidable choice, not Vulkan's cost.
+
+Not measured: the native frontend's frame on the card (needs a window;
+`bench_scene` in the hardware suite), and a plain-Vulkan version of the
+scene.
+
+The seven-run medians of the loop benchmarks, on the shim (ns per
+dispatch or draw; native / layered / plain Vulkan):
+
+| | Native | Layered | Vulkan |
+|---|---|---|---|
+| dispatch, 2000 x 100 | 49.5 (49.1 - 50.2) | 371.1 (369.9 - 388.1) | 329.5 (328.5 - 379.9) |
+| dispatch, 200 x 1000 | 43.8 (43.5 - 47.4) | 342.9 (340.3 - 394.4) | 319.8 (319.6 - 320.2) |
+| draw, 2000 x 100 | 30.5 (30.4 - 39.8) | 143.7 (141.9 - 167.1) | 81.2 (79.4 - 91.7) |
+| draw, 500 x 1000 | 19.8 (19.7 - 20.5) | 99.7 (99.5 - 116.5) | 58.3 (56.7 - 59.9) |
+
+and on the proprietary driver (layered / plain Vulkan): dispatch 351.8
+(340.9 - 484.1) / 326.0 (302.4 - 352.5) and 306.9 / 286.0; draw 165.3
+(160.8 - 213.9) / 143.1 (114.6 - 171.5) and 93.4 (92.8 - 98.5) / 101.1
+(61.0 - 102.9). On that driver the layer's draw is within the noise of
+plain Vulkan's.
 
 ## Memory safety
 
