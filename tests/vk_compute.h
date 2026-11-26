@@ -85,6 +85,10 @@ vkc_init(struct vkc *c, bool transfer_only)
       .pNext = &features13,
       .bufferDeviceAddress = VK_TRUE,
       .scalarBlockLayout = VK_TRUE,
+      /* For vk_scene's texture array. */
+      .runtimeDescriptorArray = VK_TRUE,
+      .shaderSampledImageArrayNonUniformIndexing = VK_TRUE,
+      .descriptorBindingPartiallyBound = VK_TRUE,
    };
    VK_OK(vkCreateDevice(c->pdev, &(VkDeviceCreateInfo) {
       .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,

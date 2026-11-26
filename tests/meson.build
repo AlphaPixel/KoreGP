@@ -237,6 +237,21 @@ if dep_vulkan_loader.found()
     include_directories : inc_koregp,
     install : true,
   )
+  # kgp_scene's frame in plain Vulkan.
+  vk_scene = executable(
+    'vk_scene',
+    ['vk_scene.c', kgp_spv['tri_vs'], kgp_spv['scene_ps']],
+    dependencies : dep_vulkan_loader,
+    include_directories : inc_koregp,
+    install : true,
+  )
+  test('vk_scene', vk_scene,
+       suite : ['koregp-offline'], env : kgp_vk_offline_env,
+       depends : [libnouveau_noop_drm_shim, libvulkan_nouveau, _dev_icd])
+  test('vk_scene', vk_scene,
+       suite : ['koregp-hardware'], env : kgp_vk_env,
+       depends : [libvulkan_nouveau, _dev_icd])
+
   foreach mode : ['saxpy', 'prefix_sum', 'scratch', 'indirect']
     test('vk_' + mode, vk_baseline, args : [mode],
          suite : ['koregp-offline'], env : kgp_vk_offline_env,

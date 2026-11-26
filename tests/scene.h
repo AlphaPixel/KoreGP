@@ -1,0 +1,164 @@
+/* What kgp_scene.c and its Vulkan twin vk_scene.c share: the scene's
+ * contents, the check of the image and the report.
+ */
+#ifndef SCENE_H
+#define SCENE_H
+
+#include "tri_scene.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+
+#define SCENE_CELL 16u     /* pixels per object, and the texture's size */
+#define SCENE_MODES 4u
+#define SCENE_RUN 25u      /* draws between pipeline changes */
+#define SCENE_WARMUP 16u
+
+struct scene_ps_root {
+   uint32_t texture_index;
+   uint32_t pad[15];
+};
+
+struct scene {
+   uint32_t frames, objects, textures, heap_n;
+   uint32_t side, size;    /* objects per row; the target's edge in pixels */
+};
+
+static inline struct scene
+scene_args(int argc, char **argv)
+{
+   struct scene s = {
+      .frames = argc > 1 ? strtoul(argv[1], NULL, 0) : 100,
+      .objects = argc > 2 ? strtoul(argv[2], NULL, 0) : 400,
+      .textures = argc > 3 ? strtoul(argv[3], NULL, 0) : 64,
+      .heap_n = argc > 4 ? strtoul(argv[4], NULL, 0) : 1024,
+      .side = 1,
+   };
+   if (s.frames < 1 || s.objects < 1 || s.objects > 65536 ||
+       s.textures < 1 || s.textures > s.heap_n || s.heap_n > 65536) {
+      fprintf(stderr, "usage: %s [frames [objects [textures "
+              "[heap entries]]]]\n", argv[0]);
+      exit(1);
+   }
+   while (s.side * s.side < s.objects)
+      s.side++;
+   s.size = s.side * SCENE_CELL;
+   return s;
+}
+
+/* Texture t's one colour, as RGBA8 bytes in memory order. */
+static inline uint32_t
+scene_tex_color(uint32_t t)
+{
+   return ((t * 37 + 11) & 0xff) | ((t * 59 + 23) & 0xff) << 8 |
+          ((t * 83 + 5) & 0xff) << 16 | 0xff000000u;
+}
+
+/* Texture t's place in the heap: spread, as a real heap's entries are. */
+static inline uint32_t
+scene_slot(const struct scene *s, uint32_t t)
+{
+   return (uint64_t)t * s->heap_n / s->textures;
+}
+
+/* Four vertices and two root structs per object; `vertices_gpu` is the
+ * vertex array's GPU address.
+ */
+static inline void
+scene_fill(const struct scene *s, struct tri_vertex *vertices,
+           uint64_t vertices_gpu, struct tri_vs_root *vs_root,
+           struct scene_ps_root *ps_root)
+{
+   for (uint32_t i = 0; i < s->objects; i++) {
+      /* The cell's inner 12x12 pixels. */
+      const float x0 = (i % s->side * SCENE_CELL + 2) * 2.0f / s->size - 1.0f;
+      const float y0 = (i / s->side * SCENE_CELL + 2) * 2.0f / s->size - 1.0f;
+      const float d = (SCENE_CELL - 4) * 2.0f / s->size;
+      const float corners[4][2] = {
+         { x0, y0 }, { x0 + d, y0 }, { x0 + d, y0 + d }, { x0, y0 + d },
+      };
+      for (unsigned v = 0; v < 4; v++) {
+         vertices[i * 4 + v] = (struct tri_vertex) {
+            .pos = { corners[v][0], corners[v][1] },
+            .color = { 1.0f, 1.0f, 1.0f, 1.0f },
+         };
+      }
+      vs_root[i] = (struct tri_vs_root) {
+         .vertices = vertices_gpu + (uint64_t)i * 4 * sizeof(*vertices),
+      };
+      ps_root[i] = (struct scene_ps_root) {
+         .texture_index = scene_slot(s, i % s->textures),
+      };
+   }
+}
+
+/* What scene.frag makes of a texture's colour. */
+static inline uint32_t
+scene_expected(uint32_t c, unsigned mode)
+{
+   const uint32_t r = c & 0xff, g = c >> 8 & 0xff, b = c >> 16 & 0xff;
+   const uint32_t a = c & 0xff000000u;
+   switch (mode) {
+   case 1: return g | b << 8 | r << 16 | a;
+   case 2: return b | r << 8 | g << 16 | a;
+   case 3: return (255 - r) | (255 - g) << 8 | (255 - b) << 16 | a;
+   default: return c;
+   }
+}
+
+/* `out`: the target read back, size x size RGBA8. */
+static inline int
+scene_check(const struct scene *s, const uint32_t *out)
+{
+   for (uint32_t i = 0; i < s->objects; i++) {
+      const uint32_t x = i % s->side * SCENE_CELL + SCENE_CELL / 2;
+      const uint32_t y = i / s->side * SCENE_CELL + SCENE_CELL / 2;
+      const uint32_t want = scene_expected(scene_tex_color(i % s->textures),
+                                           i / SCENE_RUN % SCENE_MODES);
+      if (out[y * s->size + x] != want) {
+         fprintf(stderr, "object %u at (%u, %u): 0x%08x, expected 0x%08x\n",
+                 i, x, y, out[y * s->size + x], want);
+         return 1;
+      }
+   }
+   printf("scene: all %u objects have their texture's colour\n", s->objects);
+   return 0;
+}
+
+static inline uint64_t
+scene_wall_ns(void)
+{
+   struct timespec ts;
+   clock_gettime(CLOCK_MONOTONIC, &ts);
+   return (uint64_t)ts.tv_sec * 1000000000ull + ts.tv_nsec;
+}
+
+static inline int
+scene_cmp_u64(const void *a, const void *b)
+{
+   const uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+   return (x > y) - (x < y);
+}
+
+static inline void
+scene_report_one(const char *what, uint64_t *ns, uint32_t n)
+{
+   qsort(ns, n, sizeof(*ns), scene_cmp_u64);
+   printf("   %-7s median %9.1f us  (min %.1f, max %.1f)\n", what,
+          ns[n / 2] / 1000.0, ns[0] / 1000.0, ns[n - 1] / 1000.0);
+}
+
+/* Three arrays of `frames` samples each, in nanoseconds. */
+static inline void
+scene_report(const struct scene *s, uint64_t *record, uint64_t *submit,
+             uint64_t *frame)
+{
+   printf("scene: %u frames of %u draws, %u textures in a heap of %u, "
+          "%u pipeline changes\n", s->frames, s->objects, s->textures,
+          s->heap_n, (s->objects + SCENE_RUN - 1) / SCENE_RUN);
+   scene_report_one("record", record, s->frames);
+   scene_report_one("submit", submit, s->frames);
+   scene_report_one("frame", frame, s->frames);
+}
+
+#endif

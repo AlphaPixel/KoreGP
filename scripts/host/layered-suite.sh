@@ -41,6 +41,7 @@ if [ "${1:-}" = bench ]; then
       echo "layered:"; rel "$REL/bin/kgp_scene_vk" $shape
       echo "layered, KGP_VK_CACHED=1:"
       KGP_VK_CACHED=1 rel "$REL/bin/kgp_scene_vk" $shape
+      echo "vulkan:"; rel "$REL/bin/vk_scene" $shape 2>/dev/null
    done
    echo "== GPU time on the layer"
    rel "$REL/bin/bench_gpu_vk" saxpy
@@ -70,6 +71,7 @@ if [ "${1:-}" = bench-nvk ]; then
 ' | while read -r shape; do
       echo "native:";  kgp_offline "$B/kgp_scene" $shape | grep -v "frame "
       echo "layered:"; kgp_offline "$B/kgp_scene_vk" $shape | grep -v "frame "
+      echo "vulkan:";  kgp_offline "$B/vk_scene" $shape 2>/dev/null | grep -v "frame "
    done
    exit 0
 fi
@@ -85,6 +87,12 @@ x() {   # <reason> <program> [args]
    else
       na=$((na + 1)); echo "n/a   $*: $reason"
    fi
+}
+# A test of the native frontend's own checks: not run. Without those checks
+# its deliberately wrong programs execute (kgp_validate_vk faulted on the
+# GPU and had its channel killed in the sixteenth and seventeenth windows).
+skip() {   # <reason> <program> [args]
+   na=$((na + 1)); echo "n/a   ${*:2}: $1 (not run)"
 }
 t() {   # <program> [args]
    local name="$*" out
@@ -102,13 +110,13 @@ t kgp_prefix_sum
 t kgp_scratch
 t kgp_indirect
 t kgp_spec
-x "the native frontend's shader checks" kgp_reject
-x "the native frontend's validation mode" kgp_validate
+skip "the native frontend's shader checks" kgp_reject
+skip "the native frontend's validation mode" kgp_validate
 x "heap entries written by a shader" kgp_heap
 x "heap entries written by a shader" kgp_heap linear
 t kgp_copy;  t kgp_copy linear
 for v in mip layer 3d; do t kgp_copy $v; done
-x "the native frontend's shader checks" kgp_gfx_pipeline
+skip "the native frontend's shader checks" kgp_gfx_pipeline
 t kgp_triangle
 x "per-draw root pointers in a multi-draw" kgp_triangle multi
 x "per-draw root pointers in a multi-draw" kgp_triangle multigpu

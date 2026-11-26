@@ -112,8 +112,11 @@ and layered, and seven-run medians in the benchmark scripts. Results in
 entry on the proprietary driver unless CPU-mapped memory is put in cached
 system memory (`KGP_VK_CACHED=1`). Offline suite 89. Next, in dependency
 order: the scene and the layer on the card (done, sixteenth window:
-`results-n1.md`); attributing the layered frame time on the card (medium
-risk); a plain-Vulkan twin
+`results-n1.md`); attributing the layered frame time on the card (done
+from that window's figures, except the split between layer and Vulkan,
+which `vk_scene` in the seventeenth window settled: the frame time of
+native and plain Vulkan is the same); a plain-Vulkan twin (done,
+`tests/vk_scene.c`, offline suite 90); then a plain-Vulkan twin
 of the scene (medium risk, independent of the window); a loaded scene
 with depth and per-frame data (medium risk).
 

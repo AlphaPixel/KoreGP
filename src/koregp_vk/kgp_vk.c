@@ -831,6 +831,48 @@ heap_set(KgpCommandBuffer cb)
    return s;
 }
 
+/* The heap usually lies in the driver's write-combined mapping of GPU
+ * memory, where an ordinary read costs about a microsecond per entry.
+ * Streaming loads read such memory a cache line at a time, so the heap is
+ * copied out with them and compared from the copy.
+ * ponytail: x86-64 with SSE4.1 only (plain reads elsewhere), and one
+ * buffer per thread that is never freed (2 MB at most).
+ */
+#if defined(__x86_64__)
+#include <smmintrin.h>
+__attribute__((target("sse4.1")))
+static void
+stream_copy(void *dst, const void *src, size_t bytes)
+{
+   for (size_t i = 0; i < bytes; i += 16) {
+      _mm_storeu_si128((__m128i *)((char *)dst + i),
+                       _mm_stream_load_si128((__m128i *)((char *)src + i)));
+   }
+}
+#endif
+
+static const KgpDescriptor256 *
+heap_read(const void *src, uint32_t n)
+{
+#if defined(__x86_64__)
+   static __thread void *buf;
+   static __thread size_t cap;
+   const size_t bytes = (size_t)n * sizeof(KgpDescriptor256);
+   if ((uintptr_t)src % 16 == 0 && __builtin_cpu_supports("sse4.1")) {
+      if (bytes > cap) {
+         free(buf);
+         buf = malloc(bytes);
+         cap = buf ? bytes : 0;
+      }
+      if (buf) {
+         stream_copy(buf, src, bytes);
+         return buf;
+      }
+   }
+#endif
+   return src;
+}
+
 /* The other half of the tax: the heap is memory the caller writes freely,
  * and Vulkan wants to be told about every entry. Read all of it at every
  * submit and tell Vulkan what changed.
@@ -846,7 +888,7 @@ heap_sync(KgpDevice dev, struct heapset *s, uint32_t ntex, uint32_t nsamp)
          ERR("the texture heap must lie in CPU-mapped kgpMalloc memory");
          return false;
       }
-      const KgpDescriptor256 *e = (const void *)((char *)a->cpu + off);
+      const KgpDescriptor256 *e = heap_read((char *)a->cpu + off, ntex);
       for (uint32_t i = 0; i < ntex; i++) {
          const uint32_t id = e[i].bits[0] == MAGIC_TEX ? e[i].bits[1] : 0;
          if (id == s->tshadow[i])
@@ -888,7 +930,7 @@ heap_sync(KgpDevice dev, struct heapset *s, uint32_t ntex, uint32_t nsamp)
          ERR("the sampler heap must lie in CPU-mapped kgpMalloc memory");
          return false;
       }
-      const KgpDescriptor256 *e = (const void *)((char *)a->cpu + off);
+      const KgpDescriptor256 *e = heap_read((char *)a->cpu + off, nsamp);
       for (uint32_t i = 0; i < nsamp; i++) {
          const uint32_t id = e[i].bits[0] == MAGIC_SAMP ? e[i].bits[1] : 0;
          if (id == s->sshadow[i])

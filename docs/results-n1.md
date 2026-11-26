@@ -15,6 +15,22 @@ An earlier window (2026-11-20 23:46) ran no test; see `test-host.md`.
 
 Pin: Mesa 26.3.1, host kernel 7.0.0-38, Ryzen 7 2700X, RTX 2070 SUPER.
 
+## Terms used in the tables
+
+- **Native**: KoreGP implemented inside the driver (`libkoregp.so`, a Mesa
+  frontend on NVK's internals). A KoreGP call writes GPU commands; there
+  is no Vulkan in the path.
+- **Layered**: the same header implemented on top of Vulkan
+  (`libkoregp_vk.so`). The program is unchanged; each KoreGP call becomes
+  Vulkan calls into whatever Vulkan driver is underneath (NVK or the
+  proprietary NVIDIA driver; the table says which).
+- **Vulkan** (or "plain Vulkan", "NVK (Vulkan)"): the same work written by
+  hand against Vulkan, without KoreGP (`tests/vk_baseline.c`,
+  `bench_dispatch vk`). The baseline.
+
+Unless a table says otherwise all three run on the same NVK build, kernel
+driver and shader compiler, so what differs is the API path.
+
 ## Exit criteria
 
 | Criterion | Offline | Hardware |
@@ -750,6 +766,92 @@ NVK's 96.6, 105.1, 101.0 and 69.1. Dispatch cost: KoreGP 94.9, 88.5,
 96.3 ns and 106.8 at 200 x 1000 against NVK's 450.4, 487.3, 450.4 and
 428.9; the 200 x 1000 KoreGP figure was 61 to 62 ns in the two windows
 before, so single runs of that shape move by nearly a factor of two.
+
+## Seventeenth window (2026-11-25 22:35)
+
+All steps passed, host restored. `vk_scene` correct on the card; the scene
+three ways on the same NVK, executing, median of 200 frames:
+
+| Frame | | Native | Layered, `KGP_VK_CACHED=1` | Plain Vulkan |
+|---|---|---|---|---|
+| 400 draws, heap of 1024 | record | 15.5 us | 51.8 us | 35.8 us |
+| | submit | 6.1 us | 13.2 us | 9.0 us |
+| | frame, to GPU idle | 85 us | 428 us | 99 us |
+| 2000 draws, heap of 16384 | record | 79.3 us | 228 us | 137 us |
+| | submit | 10.4 us | 52.3 us | 9.2 us |
+| | frame, to GPU idle | 247 us | 1902 us | 238 us |
+
+Recording the frame costs 1.7 to 2.3 times the CPU in plain Vulkan and
+2.9 to 3.3 times on the layer. **The frame time, native against plain
+Vulkan, is the same within the noise**: this frame is waiting for the GPU,
+and the CPU saved does not shorten it. The layer's longer frame is its
+cached-memory setting (above), not Vulkan.
+
+The layer with default memory: submit 56 us for the heap of 1024 (869 us
+before the streaming-load copy) but 43.7 ms for 16384 (22.4 ms before):
+on NVK's mapping the copy is slower than the plain read for the large
+heap. Not investigated; the cached setting is the one to use.
+
+Loop benchmarks, median of seven (native / layered / Vulkan): dispatch
+94.0 / 654 / 446 ns and 83.6 / 493 / 440 ns; draw 60.3 / 186 / 104 ns and
+26.7 / 107 / 63.1 ns. Saxpy over 16M: 0.569 - 0.575 ms in every process.
+
+**A fault we caused:** the kernel log shows `kgp_validate_vk` taking an
+MMU fault at address 0x2000 and having its channel killed, in this window
+and the sixteenth. That program tests the native validation mode with
+deliberately wrong calls; on the layer, which has no validation mode, the
+wrong calls execute. It was listed as expected to fail, and later steps
+were unaffected, but it should not have been run. The same program
+on the proprietary driver, in every run of the layered suite outside a
+window that day, logged an `Xid 109` (context switch timeout) against its
+own channel: 13 in all, every one named `kgp_validate_vk`, the desktop
+session unaffected. The layered suite now
+skips the three tests of native-only checks instead of running them.
+
+## The scene three ways (2026-11-25, after the sixteenth window; no window)
+
+`tests/vk_scene.c` is the scene written against Vulkan as a bindless
+renderer would write it: the same two shaders, one descriptor set with
+the texture array bound once, per draw two root pointers as push
+constants and `vkCmdDrawIndexed`. Checked on the GPU on the proprietary
+driver. Offline suite 90.
+
+CPU time per frame on NVK on the DRM shim, median of 200 frames:
+
+| Frame | | Native | Layered | Plain Vulkan |
+|---|---|---|---|---|
+| 400 draws, heap of 1024 | record | 16.9 us | 56.7 us | 34.5 us |
+| | submit | 2.8 us | 5.8 us | 3.2 us |
+| 2000 draws, heap of 16384 | record | 60.6 us | 231 us | 135 us |
+| | submit | 2.4 us | 48.6 us | 2.9 us |
+
+So for this frame, recording through Vulkan costs about twice the CPU of
+native (67 - 86 ns per draw against 30 - 42), and the layer about 1.7
+times plain Vulkan. The loop benchmarks' larger ratios (3 for draws) came
+from a draw with nothing else in the command buffer.
+
+On the proprietary driver, executing (layered with `KGP_VK_CACHED=1`
+against plain Vulkan): record 59.6 against 31.7 us and frame 151 against
+95 us for 400 draws; record 292 against 139 us and frame 537 against
+314 us for 2000.
+
+The layer now copies the heap out with streaming loads before comparing
+it (`heap_read` in `kgp_vk.c`). With default (write-combined) memory on
+the proprietary driver its submit went from 713 to 44 us for a heap of
+1024, and from 11.4 ms to a best of 0.67 ms for 16384, but that case is
+unstable with the desktop running (median 4.5 ms, maximum 22 ms).
+`KGP_VK_CACHED=1` remains the setting to measure with; with it the copy
+costs about 25 us for 16384 entries.
+
+Where the layered frame time on the card goes (figures from the sixteenth
+window, frame minus record minus submit = waiting for the GPU): native
+67 us and 163 us; layered with default memory 96 us and 387 us; layered
+with cached memory 367 us and 1520 us. So most of the cached setting's
+frame time is the GPU fetching vertices and roots from system memory
+(about 0.55 us per draw), and the layer has to choose between that and
+the slow heap read. The remaining gap to native (96 against 67, 387
+against 163) has not been split between the layer and Vulkan on the
+card: `vk_scene` has not run there.
 
 ## Sixteenth window (2026-11-25 14:30, tree `754653d`)
 
