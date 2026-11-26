@@ -228,6 +228,22 @@ if [ -x "$REL/bin/bench_dispatch" ]; then
    }
    STEP_TAIL=48 step bench_scene run_bench_scene
 
+   # The CPU-bound case: 20000 draws a frame with three frames in flight,
+   # so the CPU records while the GPU draws and the rate is set by the
+   # slower of the two.
+   run_bench_cpubound() {
+      local shape="200 20000 256 16384"
+      for depth in 1 3; do
+         echo "native, $depth in flight:"
+         rel "$REL/bin/kgp_scene" $shape $depth || return 1
+         echo "layered, KGP_VK_CACHED=1, $depth in flight:"
+         KGP_VK_CACHED=1 rel "$REL/bin/kgp_scene_vk" $shape $depth || return 1
+         echo "vulkan, $depth in flight:"
+         rel "$REL/bin/vk_scene" $shape $depth 2>/dev/null || return 1
+      done
+   }
+   STEP_TAIL=40 step bench_cpubound run_bench_cpubound
+
    # GPU time (tests/bench_gpu.c):
    #  - saxpy at full and quarter size: memory-bound in the first window,
    #    and if so the time scales with the elements;

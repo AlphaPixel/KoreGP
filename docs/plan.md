@@ -120,6 +120,14 @@ native and plain Vulkan is the same); a plain-Vulkan twin (done,
 of the scene (medium risk, independent of the window); a loaded scene
 with depth and per-frame data (medium risk).
 
+Eighteenth window (2026-11-25 23:20): a CPU-bound frame (20000 draws,
+three frames in flight) runs at 0.71 ms native against 1.39 ms in plain
+Vulkan on the same NVK; `results-n1.md`. Open, in dependency order:
+per-allocation memory placement in the layer (medium risk; until then its
+NVK timings are not usable); recording on several threads (medium risk,
+needs a look at what the frontend shares between command buffers); a
+loaded scene with depth and per-frame data (medium risk).
+
 Added after the thirteenth window (2026-11-25; 88 offline tests pass,
 also under `KGP_DEBUG=1`, and the new programs are clean under the
 sanitizers). All of it ran on the GPU in the fourteenth window: the tests

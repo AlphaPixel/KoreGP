@@ -767,6 +767,42 @@ NVK's 96.6, 105.1, 101.0 and 69.1. Dispatch cost: KoreGP 94.9, 88.5,
 428.9; the 200 x 1000 KoreGP figure was 61 to 62 ns in the two windows
 before, so single runs of that shape move by nearly a factor of two.
 
+## Eighteenth window (2026-11-25 23:20): the CPU-bound frame
+
+All steps passed, host restored; no fault in the kernel log from the
+layered step now that it skips the native-only tests.
+
+Both scene programs take a fifth argument, frames in flight. With three,
+the CPU records the next frame while the GPU draws the earlier ones, and
+the rate (wall time for the 200 timed frames, per frame) is set by the
+slower of the two. The frame: 20000 draws, 256 textures, a heap of 16384,
+800 pipeline changes, on the same NVK, executing.
+
+| | Native | Plain Vulkan | Layered, `KGP_VK_CACHED=1` |
+|---|---|---|---|
+| record one frame (CPU) | 0.61 ms | 1.36 ms | 4.1 ms |
+| rate, waiting for each frame | 1.55 ms | 2.00 ms | 18.3 ms |
+| **rate, three frames in flight** | **0.71 ms** | **1.39 ms** | 14.6 ms |
+
+With frames in flight both native and plain Vulkan are CPU-bound (the
+rate is the recording time plus submit), and the native frame takes half
+as long: about 1400 against 720 frames a second. That is the first
+frame-rate difference measured, and it is exactly the recording-CPU
+ratio; the GPU keeps up with either. For the 400- and 2000-draw frames
+of the earlier windows the GPU does not, and the rates are equal.
+
+The layer on NVK is ten times slower than plain Vulkan here. Its
+cached-memory setting has the GPU fetch every draw's vertices and roots
+from system memory, and with 20000 draws that is the whole frame; its
+recording time was also unsteady (2.2 to 10 ms). On the proprietary
+driver the same run is 2.77 ms against 1.34 ms for plain Vulkan. The
+layer needs per-allocation memory placement before its figures on NVK
+mean anything; as it stands it is a correctness tool there.
+
+What this frame is: one thread, small quads, nothing else on the CPU. A
+renderer that records on several threads, or spends its CPU elsewhere,
+moves the point at which recording is the limit.
+
 ## Seventeenth window (2026-11-25 22:35)
 
 All steps passed, host restored. `vk_scene` correct on the card; the scene

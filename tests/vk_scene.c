@@ -114,6 +114,16 @@ main(int argc, char **argv)
    struct vkc c;
    vkc_init(&c, false);
    VkCommandBuffer cmd = vkc_cmd_alloc(&c);
+   /* One command buffer and fence per frame in flight. */
+   VkCommandBuffer cmds[8];
+   VkFence fences[8];
+   bool pending[8] = { false };
+   for (uint32_t d = 0; d < s.depth; d++) {
+      cmds[d] = vkc_cmd_alloc(&c);
+      VK_OK(vkCreateFence(c.dev, &(VkFenceCreateInfo) {
+         .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+      }, NULL, &fences[d]));
+   }
 
    /* The textures, uploaded through one staging buffer. */
    const size_t tex_bytes = SCENE_CELL * SCENE_CELL * 4;
@@ -310,11 +320,16 @@ main(int argc, char **argv)
    uint64_t *record = calloc(s.frames * 3, sizeof(*record));
    CHECK(record);
    uint64_t *submit = record + s.frames, *frame = submit + s.frames;
+   uint64_t start = 0, total = 0;
 
    /* The last frame is the one read back; it is not timed. */
    for (uint32_t f = 0; f < SCENE_WARMUP + s.frames + 1; f++) {
       const bool last = f == SCENE_WARMUP + s.frames;
       const uint64_t w0 = scene_wall_ns(), t0 = tri_cpu_ns();
+      if (f == SCENE_WARMUP)
+         start = w0;
+      const uint32_t slot = f % s.depth;
+      cmd = cmds[slot];
       vkc_cmd_begin(cmd);
       if (f == 0) {   /* the layout, once; not timed */
          barrier(cmd, target.image, VK_IMAGE_LAYOUT_UNDEFINED,
@@ -353,16 +368,29 @@ main(int argc, char **argv)
          .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
          .commandBufferCount = 1,
          .pCommandBuffers = &cmd,
-      }, VK_NULL_HANDLE));
+      }, fences[slot]));
+      pending[slot] = true;
       const uint64_t t2 = tri_cpu_ns();
-      VK_OK(vkQueueWaitIdle(c.queue));
+      /* Wait for the frame whose command buffer is needed next; for all
+       * of them at the end of the timed frames and of the program.
+       */
+      const bool all = f + 1 >= SCENE_WARMUP + s.frames;
+      for (uint32_t d = 0; d < s.depth; d++) {
+         if (pending[d] && (all || d == (f + 1) % s.depth)) {
+            VK_OK(vkWaitForFences(c.dev, 1, &fences[d], VK_TRUE, UINT64_MAX));
+            VK_OK(vkResetFences(c.dev, 1, &fences[d]));
+            pending[d] = false;
+         }
+      }
+      if (f + 1 == SCENE_WARMUP + s.frames)
+         total = scene_wall_ns() - start;
       if (f >= SCENE_WARMUP && !last) {
          record[f - SCENE_WARMUP] = t1 - t0;
          submit[f - SCENE_WARMUP] = t2 - t1;
          frame[f - SCENE_WARMUP] = scene_wall_ns() - w0;
       }
    }
-   scene_report(&s, record, submit, frame);
+   scene_report(&s, record, submit, frame, total);
 
    int ret = 0;
    if (kgp_test_offline()) {
@@ -373,6 +401,8 @@ main(int argc, char **argv)
    }
 
    free(record);
+   for (uint32_t d = 0; d < s.depth; d++)
+      vkDestroyFence(c.dev, fences[d], NULL);
    for (unsigned m = 0; m < SCENE_MODES; m++)
       vkDestroyPipeline(c.dev, pipeline[m], NULL);
    vkDestroyShaderModule(c.dev, ps, NULL);

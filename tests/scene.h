@@ -21,6 +21,7 @@ struct scene_ps_root {
 
 struct scene {
    uint32_t frames, objects, textures, heap_n;
+   uint32_t depth;         /* frames in flight; 1 waits for each frame */
    uint32_t side, size;    /* objects per row; the target's edge in pixels */
 };
 
@@ -32,15 +33,20 @@ scene_args(int argc, char **argv)
       .objects = argc > 2 ? strtoul(argv[2], NULL, 0) : 400,
       .textures = argc > 3 ? strtoul(argv[3], NULL, 0) : 64,
       .heap_n = argc > 4 ? strtoul(argv[4], NULL, 0) : 1024,
+      .depth = argc > 5 ? strtoul(argv[5], NULL, 0) : 1,
       .side = 1,
    };
    if (s.frames < 1 || s.objects < 1 || s.objects > 65536 ||
-       s.textures < 1 || s.textures > s.heap_n || s.heap_n > 65536) {
+       s.textures < 1 || s.textures > s.heap_n || s.heap_n > 65536 ||
+       s.depth < 1 || s.depth > 8) {
       fprintf(stderr, "usage: %s [frames [objects [textures "
-              "[heap entries]]]]\n", argv[0]);
+              "[heap entries [frames in flight]]]]]\n", argv[0]);
       exit(1);
    }
-   while (s.side * s.side < s.objects)
+   /* At most 64 x 64 cells (a 1024-pixel target); further objects are
+    * drawn over earlier ones.
+    */
+   while (s.side * s.side < s.objects && s.side < 64)
       s.side++;
    s.size = s.side * SCENE_CELL;
    return s;
@@ -71,8 +77,9 @@ scene_fill(const struct scene *s, struct tri_vertex *vertices,
 {
    for (uint32_t i = 0; i < s->objects; i++) {
       /* The cell's inner 12x12 pixels. */
-      const float x0 = (i % s->side * SCENE_CELL + 2) * 2.0f / s->size - 1.0f;
-      const float y0 = (i / s->side * SCENE_CELL + 2) * 2.0f / s->size - 1.0f;
+      const uint32_t cell = i % (s->side * s->side);
+      const float x0 = (cell % s->side * SCENE_CELL + 2) * 2.0f / s->size - 1.0f;
+      const float y0 = (cell / s->side * SCENE_CELL + 2) * 2.0f / s->size - 1.0f;
       const float d = (SCENE_CELL - 4) * 2.0f / s->size;
       const float corners[4][2] = {
          { x0, y0 }, { x0 + d, y0 }, { x0 + d, y0 + d }, { x0, y0 + d },
@@ -111,8 +118,11 @@ static inline int
 scene_check(const struct scene *s, const uint32_t *out)
 {
    for (uint32_t i = 0; i < s->objects; i++) {
-      const uint32_t x = i % s->side * SCENE_CELL + SCENE_CELL / 2;
-      const uint32_t y = i / s->side * SCENE_CELL + SCENE_CELL / 2;
+      const uint32_t cells = s->side * s->side, cell = i % cells;
+      if ((uint64_t)i + cells < s->objects)
+         continue;   /* drawn over by a later object */
+      const uint32_t x = cell % s->side * SCENE_CELL + SCENE_CELL / 2;
+      const uint32_t y = cell / s->side * SCENE_CELL + SCENE_CELL / 2;
       const uint32_t want = scene_expected(scene_tex_color(i % s->textures),
                                            i / SCENE_RUN % SCENE_MODES);
       if (out[y * s->size + x] != want) {
@@ -148,10 +158,14 @@ scene_report_one(const char *what, uint64_t *ns, uint32_t n)
           ns[n / 2] / 1000.0, ns[0] / 1000.0, ns[n - 1] / 1000.0);
 }
 
-/* Three arrays of `frames` samples each, in nanoseconds. */
+/* Three arrays of `frames` samples each, in nanoseconds, and the wall time
+ * of all the timed frames from the first one's start to the last one's
+ * completion. With frames in flight that total is what counts: it is
+ * bounded by the slower of the CPU and the GPU.
+ */
 static inline void
 scene_report(const struct scene *s, uint64_t *record, uint64_t *submit,
-             uint64_t *frame)
+             uint64_t *frame, uint64_t total)
 {
    printf("scene: %u frames of %u draws, %u textures in a heap of %u, "
           "%u pipeline changes\n", s->frames, s->objects, s->textures,
@@ -159,6 +173,8 @@ scene_report(const struct scene *s, uint64_t *record, uint64_t *submit,
    scene_report_one("record", record, s->frames);
    scene_report_one("submit", submit, s->frames);
    scene_report_one("frame", frame, s->frames);
+   printf("   rate    %16.1f us per frame, %u in flight\n",
+          total / 1000.0 / s->frames, s->depth);
 }
 
 #endif

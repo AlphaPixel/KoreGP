@@ -6,7 +6,11 @@
  * finished it, as median and range over the frames, then draws one more
  * frame, reads it back and checks every object's colour.
  *
- *   kgp_scene [frames [objects [textures [heap entries]]]]
+ *   kgp_scene [frames [objects [textures [heap entries [in flight]]]]]
+ *
+ * With more than one frame in flight the CPU records the next frame while
+ * the GPU draws the previous ones, as a renderer does; the rate is then
+ * set by whichever of the two is slower.
  *
  * The same source is built against libkoregp_vk.so (kgp_scene_vk), and
  * vk_scene.c is the same frame written against Vulkan: one scene, native,
@@ -116,11 +120,14 @@ main(int argc, char **argv)
    uint64_t *record = calloc(s.frames * 3, sizeof(*record));
    CHECK(record);
    uint64_t *submit = record + s.frames, *frame = submit + s.frames;
+   uint64_t start = 0, total = 0;
 
    /* The last frame is the one read back; it is not timed. */
    for (uint32_t f = 0; f < SCENE_WARMUP + s.frames + 1; f++) {
       const bool last = f == SCENE_WARMUP + s.frames;
       const uint64_t w0 = scene_wall_ns(), t0 = tri_cpu_ns();
+      if (f == SCENE_WARMUP)
+         start = w0;
       KgpCommandBuffer cb = kgpStartCommandRecording(queue);
       CHECK(cb);
       kgpSetActiveTextureHeapPtr(cb, heap_gpu, s.heap_n);
@@ -142,14 +149,23 @@ main(int argc, char **argv)
       const uint64_t t1 = tri_cpu_ns();
       CHECK(kgpSubmit(queue, &cb, 1, done, f + 1));
       const uint64_t t2 = tri_cpu_ns();
-      CHECK(kgpWaitSemaphore(dev, done, f + 1, KGP_TEST_TIMEOUT_NS));
+      /* Frame f signals f + 1. Keep `depth` frames in flight, except at
+       * the end of the timed frames and of the program.
+       */
+      const uint64_t wait_for =
+         f + 1 >= SCENE_WARMUP + s.frames ? f + 1 :
+         f + 2 > s.depth ? f + 2 - s.depth : 0;
+      if (wait_for)
+         CHECK(kgpWaitSemaphore(dev, done, wait_for, KGP_TEST_TIMEOUT_NS));
+      if (f + 1 == SCENE_WARMUP + s.frames)
+         total = scene_wall_ns() - start;
       if (f >= SCENE_WARMUP && !last) {
          record[f - SCENE_WARMUP] = t1 - t0;
          submit[f - SCENE_WARMUP] = t2 - t1;
          frame[f - SCENE_WARMUP] = scene_wall_ns() - w0;
       }
    }
-   scene_report(&s, record, submit, frame);
+   scene_report(&s, record, submit, frame, total);
 
    int ret = 0;
    if (kgp_test_offline()) {

@@ -21,7 +21,7 @@ unset KGP_TEST_OFFLINE
 
 run() { LD_LIBRARY_PATH="$KGP_PREFIX/lib/x86_64-linux-gnu" timeout 120 "$@"; }
 
-SCENES='200 400 64 1024|200 2000 256 16384'
+SCENES='200 400 64 1024|200 2000 256 16384|200 20000 256 16384'
 
 if [ "${1:-}" = bench ]; then
    REL="$KGP_ROOT/prefix-release"
@@ -42,6 +42,12 @@ if [ "${1:-}" = bench ]; then
       echo "layered, KGP_VK_CACHED=1:"
       KGP_VK_CACHED=1 rel "$REL/bin/kgp_scene_vk" $shape
       echo "vulkan:"; rel "$REL/bin/vk_scene" $shape 2>/dev/null
+   done
+   for depth in 1 3; do
+      echo "layered, KGP_VK_CACHED=1, $depth in flight:"
+      KGP_VK_CACHED=1 rel "$REL/bin/kgp_scene_vk" 200 20000 256 16384 $depth
+      echo "vulkan, $depth in flight:"
+      rel "$REL/bin/vk_scene" 200 20000 256 16384 $depth 2>/dev/null
    done
    echo "== GPU time on the layer"
    rel "$REL/bin/bench_gpu_vk" saxpy
