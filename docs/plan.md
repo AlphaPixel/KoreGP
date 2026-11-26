@@ -131,8 +131,10 @@ loaded scene with depth and per-frame data (medium risk).
 Twentieth window (2026-11-26 00:17): recording on several threads works
 natively and was measured: one native thread reaches the GPU's limit for
 the 20000-draw frame, plain Vulkan needs two to four (`results-n1.md`).
-The header should say that command buffers may be recorded on different
-threads. Open: per-allocation memory placement in the layer; a loaded
+`kgp.h` now states the threading rule, and `kgp_scene_threads` (four
+threads, three frames in flight) is in both suites; the layer does not
+meet the rule (one command pool, unlocked lists). Open: per-allocation
+memory placement and a command pool per thread in the layer; a loaded
 scene.
 
 Added after the thirteenth window (2026-11-25; 88 offline tests pass,

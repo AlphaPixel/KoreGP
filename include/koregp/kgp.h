@@ -14,6 +14,10 @@
  *  - A "GPU pointer" is a GPU virtual address carried in a void*. It must
  *    not be dereferenced on the CPU. Convert a CPU pointer with
  *    kgpHostToDevicePointer once and keep both.
+ *  - Threads: different command buffers may be recorded on different
+ *    threads at the same time, and kgpStartCommandRecording and kgpSubmit
+ *    may be called from any thread. One command buffer is used by one
+ *    thread at a time. (libkoregp.so; libkoregp_vk.so is single-threaded.)
  *
  * SPDX-License-Identifier: MIT
  */

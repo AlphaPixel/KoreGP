@@ -135,6 +135,16 @@ foreach name : ['kgp_heap', 'kgp_copy']
        suite : ['koregp-hardware'])
 endforeach
 
+# The scene recorded on four threads, three frames in flight (kgp.h's
+# threading rule).
+test('kgp_scene_threads', kgp_exes['kgp_scene'],
+     args : ['20', '400', '64', '1024', '3', '4'],
+     suite : ['koregp-offline'], env : kgp_offline_env,
+     depends : libnouveau_noop_drm_shim)
+test('kgp_scene_threads', kgp_exes['kgp_scene'],
+     args : ['20', '400', '64', '1024', '3', '4'],
+     suite : ['koregp-hardware'])
+
 # The copies again on one mip level, one array layer and a 3D texture.
 foreach variant : ['mip', 'layer', '3d']
   test('kgp_copy_' + variant, kgp_exes['kgp_copy'], args : [variant],

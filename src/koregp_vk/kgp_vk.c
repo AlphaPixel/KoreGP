@@ -20,7 +20,9 @@
  * heap entries written by a shader, a heap in memory that is not
  * CPU-mapped. Not written: KGP_PRESENT_DISPLAY, the validation mode.
  *
- * ponytail: single-threaded, one file, and kgpFree waits for the queue
+ * ponytail: single-threaded (one VkCommandPool and unlocked lists, so it
+ * does not meet kgp.h's threading rule; a pool per thread and a device
+ * lock would), one file, and kgpFree waits for the queue
  * instead of deferring. Split it and defer properly if this becomes more
  * than a measuring instrument.
  *
