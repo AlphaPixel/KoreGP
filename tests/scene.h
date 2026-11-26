@@ -6,6 +6,7 @@
 
 #include "tri_scene.h"
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -13,6 +14,7 @@
 #define SCENE_MODES 4u
 #define SCENE_RUN 25u      /* draws between pipeline changes */
 #define SCENE_WARMUP 16u
+#define SCENE_MAX_THREADS 16u
 
 struct scene_ps_root {
    uint32_t texture_index;
@@ -22,6 +24,7 @@ struct scene_ps_root {
 struct scene {
    uint32_t frames, objects, textures, heap_n;
    uint32_t depth;         /* frames in flight; 1 waits for each frame */
+   uint32_t threads;       /* recording threads, a command buffer each */
    uint32_t side, size;    /* objects per row; the target's edge in pixels */
 };
 
@@ -34,13 +37,16 @@ scene_args(int argc, char **argv)
       .textures = argc > 3 ? strtoul(argv[3], NULL, 0) : 64,
       .heap_n = argc > 4 ? strtoul(argv[4], NULL, 0) : 1024,
       .depth = argc > 5 ? strtoul(argv[5], NULL, 0) : 1,
+      .threads = argc > 6 ? strtoul(argv[6], NULL, 0) : 1,
       .side = 1,
    };
    if (s.frames < 1 || s.objects < 1 || s.objects > 65536 ||
        s.textures < 1 || s.textures > s.heap_n || s.heap_n > 65536 ||
-       s.depth < 1 || s.depth > 8) {
+       s.depth < 1 || s.depth > 8 ||
+       s.threads < 1 || s.threads > SCENE_MAX_THREADS ||
+       s.threads > s.objects) {
       fprintf(stderr, "usage: %s [frames [objects [textures "
-              "[heap entries [frames in flight]]]]]\n", argv[0]);
+              "[heap entries [frames in flight [threads]]]]]]\n", argv[0]);
       exit(1);
    }
    /* At most 64 x 64 cells (a 1024-pixel target); further objects are
@@ -143,6 +149,100 @@ scene_wall_ns(void)
    return (uint64_t)ts.tv_sec * 1000000000ull + ts.tv_nsec;
 }
 
+/* The clock for "record" and "submit": this thread's CPU time, or with
+ * several recording threads the wall time, which is what the frame waits
+ * for.
+ */
+static inline uint64_t
+scene_clock(const struct scene *s)
+{
+   return s->threads > 1 ? scene_wall_ns() : tri_cpu_ns();
+}
+
+/* Thread k of `threads` draws objects [scene_begin(k), scene_begin(k + 1))
+ * into a command buffer of its own; they are submitted in order.
+ */
+static inline uint32_t
+scene_begin(const struct scene *s, uint32_t k)
+{
+   return (uint64_t)s->objects * k / s->threads;
+}
+
+/* fn(ctx, k) for every k below `n`, each on its own thread, the threads
+ * kept between runs. With n == 1 it is a plain call.
+ */
+struct scene_pool {
+   pthread_t thread[SCENE_MAX_THREADS];
+   struct scene_pool_arg {
+      struct scene_pool *pool;
+      uint32_t k;
+   } arg[SCENE_MAX_THREADS];
+   pthread_barrier_t go, done;
+   void (*fn)(void *ctx, uint32_t k);
+   void *ctx;
+   uint32_t n;
+   bool quit;
+};
+
+static void *
+scene_pool_main(void *p)
+{
+   struct scene_pool_arg *arg = p;
+   for (;;) {
+      pthread_barrier_wait(&arg->pool->go);
+      if (arg->pool->quit)
+         return NULL;
+      arg->pool->fn(arg->pool->ctx, arg->k);
+      pthread_barrier_wait(&arg->pool->done);
+   }
+}
+
+static inline void
+scene_pool_start(struct scene_pool *pool, uint32_t n,
+                 void (*fn)(void *ctx, uint32_t k), void *ctx)
+{
+   pool->fn = fn;
+   pool->ctx = ctx;
+   pool->n = n;
+   pool->quit = false;
+   if (n == 1)
+      return;
+   pthread_barrier_init(&pool->go, NULL, n + 1);
+   pthread_barrier_init(&pool->done, NULL, n + 1);
+   for (uint32_t k = 0; k < n; k++) {
+      pool->arg[k] = (struct scene_pool_arg) { pool, k };
+      if (pthread_create(&pool->thread[k], NULL, scene_pool_main,
+                         &pool->arg[k]) != 0) {
+         fprintf(stderr, "pthread_create failed\n");
+         exit(1);
+      }
+   }
+}
+
+static inline void
+scene_pool_run(struct scene_pool *pool)
+{
+   if (pool->n == 1) {
+      pool->fn(pool->ctx, 0);
+      return;
+   }
+   pthread_barrier_wait(&pool->go);
+   pthread_barrier_wait(&pool->done);
+}
+
+static inline void
+scene_pool_stop(struct scene_pool *pool)
+{
+   if (pool->n == 1)
+      return;
+   pool->quit = true;
+   pthread_barrier_wait(&pool->go);
+   for (uint32_t k = 0; k < pool->n; k++)
+      pthread_join(pool->thread[k], NULL);
+   pthread_barrier_destroy(&pool->go);
+   pthread_barrier_destroy(&pool->done);
+}
+
 static inline int
 scene_cmp_u64(const void *a, const void *b)
 {
@@ -173,8 +273,9 @@ scene_report(const struct scene *s, uint64_t *record, uint64_t *submit,
    scene_report_one("record", record, s->frames);
    scene_report_one("submit", submit, s->frames);
    scene_report_one("frame", frame, s->frames);
-   printf("   rate    %16.1f us per frame, %u in flight\n",
-          total / 1000.0 / s->frames, s->depth);
+   printf("   rate    %16.1f us per frame, %u in flight, %u recording "
+          "thread%s\n", total / 1000.0 / s->frames, s->depth, s->threads,
+          s->threads == 1 ? "" : "s");
 }
 
 #endif

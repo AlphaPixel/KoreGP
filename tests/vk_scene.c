@@ -2,7 +2,9 @@
  * renderer would: the same two shaders, one descriptor set holding the
  * texture array (bound once), the index buffer bound once, and per draw
  * the two root pointers as push constants and vkCmdDrawIndexed. Same
- * arguments, same check, same report.
+ * arguments, same check, same report. With several recording threads
+ * each has its own command pool and records its share of the draws into
+ * a primary command buffer with its own vkCmdBeginRendering.
  *
  * ponytail: one VkDeviceMemory per texture; fine for the few hundred
  * textures the benchmark uses.
@@ -94,6 +96,70 @@ barrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from,
       });
 }
 
+struct recording {
+   const struct scene *s;
+   VkCommandBuffer *cmds;     /* this frame's, one per thread */
+   bool first, last;
+   VkImage target;
+   VkImageView target_view;
+   VkPipelineLayout layout;
+   VkDescriptorSet set;
+   VkBuffer ib;
+   VkPipeline *pipeline;
+   VkDeviceAddress vs_roots, ps_roots;
+};
+
+#define ROOT_STAGES (VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT)
+
+/* Thread k's share of the frame. */
+static void
+record_part(void *p, uint32_t k)
+{
+   struct recording *r = p;
+   const struct scene *s = r->s;
+   const uint32_t begin = scene_begin(s, k), end = scene_begin(s, k + 1);
+   VkCommandBuffer cmd = r->cmds[k];
+
+   vkc_cmd_begin(cmd);
+   if (r->first && k == 0) {   /* the layout, once; not timed */
+      barrier(cmd, r->target, VK_IMAGE_LAYOUT_UNDEFINED,
+              VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+   }
+   vkCmdBeginRendering(cmd, &(VkRenderingInfo) {
+      .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+      .renderArea = { .extent = { s->size, s->size } },
+      .layerCount = 1,
+      .colorAttachmentCount = 1,
+      .pColorAttachments = &(VkRenderingAttachmentInfo) {
+         .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+         .imageView = r->target_view,
+         .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+         .loadOp = k == 0 ? VK_ATTACHMENT_LOAD_OP_CLEAR
+                          : VK_ATTACHMENT_LOAD_OP_LOAD,
+         .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+      },
+   });
+   vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r->layout,
+                           0, 1, &r->set, 0, NULL);
+   vkCmdBindIndexBuffer(cmd, r->ib, 0, VK_INDEX_TYPE_UINT32);
+   for (uint32_t i = begin; i < end; i++) {
+      if (i == begin || i % SCENE_RUN == 0) {
+         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                           r->pipeline[i / SCENE_RUN % SCENE_MODES]);
+      }
+      const VkDeviceAddress roots[2] = {
+         r->vs_roots + (VkDeviceSize)i * sizeof(struct tri_vs_root),
+         r->ps_roots + (VkDeviceSize)i * sizeof(struct scene_ps_root),
+      };
+      vkCmdPushConstants(cmd, r->layout, ROOT_STAGES, 0, sizeof(roots), roots);
+      vkCmdDrawIndexed(cmd, 6, 1, 0, 0, 0);
+   }
+   vkCmdEndRendering(cmd);
+   /* The last frame's last command buffer gets the readback appended. */
+   if (!(r->last && k == s->threads - 1))
+      VK_OK(vkEndCommandBuffer(cmd));
+}
+
 static VkShaderModule
 module_create(struct vkc *c, const uint32_t *spirv, size_t size)
 {
@@ -114,12 +180,29 @@ main(int argc, char **argv)
    struct vkc c;
    vkc_init(&c, false);
    VkCommandBuffer cmd = vkc_cmd_alloc(&c);
-   /* One command buffer and fence per frame in flight. */
-   VkCommandBuffer cmds[8];
+   /* A command pool per recording thread; per frame in flight a fence and
+    * a command buffer from each pool.
+    */
+   VkCommandPool pools[SCENE_MAX_THREADS];
+   for (uint32_t k = 0; k < s.threads; k++) {
+      VK_OK(vkCreateCommandPool(c.dev, &(VkCommandPoolCreateInfo) {
+         .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+         .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
+         .queueFamilyIndex = c.family,
+      }, NULL, &pools[k]));
+   }
+   VkCommandBuffer cmds[8][SCENE_MAX_THREADS];
    VkFence fences[8];
    bool pending[8] = { false };
    for (uint32_t d = 0; d < s.depth; d++) {
-      cmds[d] = vkc_cmd_alloc(&c);
+      for (uint32_t k = 0; k < s.threads; k++) {
+         VK_OK(vkAllocateCommandBuffers(c.dev, &(VkCommandBufferAllocateInfo) {
+            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+            .commandPool = pools[k],
+            .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+            .commandBufferCount = 1,
+         }, &cmds[d][k]));
+      }
       VK_OK(vkCreateFence(c.dev, &(VkFenceCreateInfo) {
          .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
       }, NULL, &fences[d]));
@@ -208,8 +291,6 @@ main(int argc, char **argv)
       }, 0, NULL);
    }
 
-   const VkShaderStageFlags root_stages =
-      VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
    VkPipelineLayout layout;
    VK_OK(vkCreatePipelineLayout(c.dev, &(VkPipelineLayoutCreateInfo) {
       .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
@@ -217,7 +298,7 @@ main(int argc, char **argv)
       .pSetLayouts = &set_layout,
       .pushConstantRangeCount = 1,
       .pPushConstantRanges = &(VkPushConstantRange) {
-         .stageFlags = root_stages,
+         .stageFlags = ROOT_STAGES,
          .size = 2 * sizeof(VkDeviceAddress),
       },
    }, NULL, &layout));
@@ -304,19 +385,13 @@ main(int argc, char **argv)
    memcpy(ib.map, (uint32_t[]) { 0, 1, 2, 0, 2, 3 }, 6 * sizeof(uint32_t));
    scene_fill(&s, vb.map, vb.addr, vrb.map, prb.map);
 
-   const VkRenderingInfo rendering = {
-      .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-      .renderArea = area,
-      .layerCount = 1,
-      .colorAttachmentCount = 1,
-      .pColorAttachments = &(VkRenderingAttachmentInfo) {
-         .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-         .imageView = target.view,
-         .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-         .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-         .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-      },
+   struct recording rec = {
+      .s = &s, .target = target.image, .target_view = target.view,
+      .layout = layout, .set = set, .ib = ib.buffer, .pipeline = pipeline,
+      .vs_roots = vrb.addr, .ps_roots = prb.addr,
    };
+   struct scene_pool workers;
+   scene_pool_start(&workers, s.threads, record_part, &rec);
    uint64_t *record = calloc(s.frames * 3, sizeof(*record));
    CHECK(record);
    uint64_t *submit = record + s.frames, *frame = submit + s.frames;
@@ -325,33 +400,15 @@ main(int argc, char **argv)
    /* The last frame is the one read back; it is not timed. */
    for (uint32_t f = 0; f < SCENE_WARMUP + s.frames + 1; f++) {
       const bool last = f == SCENE_WARMUP + s.frames;
-      const uint64_t w0 = scene_wall_ns(), t0 = tri_cpu_ns();
+      const uint64_t w0 = scene_wall_ns(), t0 = scene_clock(&s);
       if (f == SCENE_WARMUP)
          start = w0;
       const uint32_t slot = f % s.depth;
-      cmd = cmds[slot];
-      vkc_cmd_begin(cmd);
-      if (f == 0) {   /* the layout, once; not timed */
-         barrier(cmd, target.image, VK_IMAGE_LAYOUT_UNDEFINED,
-                 VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-      }
-      vkCmdBeginRendering(cmd, &rendering);
-      vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout,
-                              0, 1, &set, 0, NULL);
-      vkCmdBindIndexBuffer(cmd, ib.buffer, 0, VK_INDEX_TYPE_UINT32);
-      for (uint32_t i = 0; i < s.objects; i++) {
-         if (i % SCENE_RUN == 0) {
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                              pipeline[i / SCENE_RUN % SCENE_MODES]);
-         }
-         const VkDeviceAddress roots[2] = {
-            vrb.addr + (VkDeviceSize)i * sizeof(struct tri_vs_root),
-            prb.addr + (VkDeviceSize)i * sizeof(struct scene_ps_root),
-         };
-         vkCmdPushConstants(cmd, layout, root_stages, 0, sizeof(roots), roots);
-         vkCmdDrawIndexed(cmd, 6, 1, 0, 0, 0);
-      }
-      vkCmdEndRendering(cmd);
+      rec.cmds = cmds[slot];
+      rec.first = f == 0;
+      rec.last = last;
+      scene_pool_run(&workers);
+      cmd = rec.cmds[s.threads - 1];
       if (last) {
          barrier(cmd, target.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                  VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -362,15 +419,16 @@ main(int argc, char **argv)
                                    .imageExtent = { s.size, s.size, 1 },
                                 });
       }
-      VK_OK(vkEndCommandBuffer(cmd));
-      const uint64_t t1 = tri_cpu_ns();
+      if (last)
+         VK_OK(vkEndCommandBuffer(cmd));
+      const uint64_t t1 = scene_clock(&s);
       VK_OK(vkQueueSubmit(c.queue, 1, &(VkSubmitInfo) {
          .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-         .commandBufferCount = 1,
-         .pCommandBuffers = &cmd,
+         .commandBufferCount = s.threads,
+         .pCommandBuffers = rec.cmds,
       }, fences[slot]));
       pending[slot] = true;
-      const uint64_t t2 = tri_cpu_ns();
+      const uint64_t t2 = scene_clock(&s);
       /* Wait for the frame whose command buffer is needed next; for all
        * of them at the end of the timed frames and of the program.
        */
@@ -390,6 +448,7 @@ main(int argc, char **argv)
          frame[f - SCENE_WARMUP] = scene_wall_ns() - w0;
       }
    }
+   scene_pool_stop(&workers);
    scene_report(&s, record, submit, frame, total);
 
    int ret = 0;
@@ -403,6 +462,8 @@ main(int argc, char **argv)
    free(record);
    for (uint32_t d = 0; d < s.depth; d++)
       vkDestroyFence(c.dev, fences[d], NULL);
+   for (uint32_t k = 0; k < s.threads; k++)
+      vkDestroyCommandPool(c.dev, pools[k], NULL);
    for (unsigned m = 0; m < SCENE_MODES; m++)
       vkDestroyPipeline(c.dev, pipeline[m], NULL);
    vkDestroyShaderModule(c.dev, ps, NULL);

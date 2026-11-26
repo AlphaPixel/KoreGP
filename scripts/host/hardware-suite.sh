@@ -198,6 +198,10 @@ if [ -x "$REL/bin/bench_dispatch" ]; then
    benchl() {
       VK_DRIVER_FILES="$REL/share/vulkan/icd.d/nouveau_icd.x86_64.json" LD_LIBRARY_PATH="$REL/lib/x86_64-linux-gnu" "$REL/bin/bench_dispatch_vk" "$@"
    }
+   # What else the host is doing: timings taken beside someone's compile
+   # job are not worth keeping (nineteenth window).
+   busy() { uptime; ps -eo pcpu,comm --sort=-pcpu | head -4; }
+   STEP_TAIL=5 step load_before_bench busy
    STEP_TAIL=8 step bench run_bench
 
    # The same for draws (tests/tri_scene.h, "bench"): one render pass per
@@ -243,6 +247,18 @@ if [ -x "$REL/bin/bench_dispatch" ]; then
       done
    }
    STEP_TAIL=40 step bench_cpubound run_bench_cpubound
+
+   # The same frame recorded on several threads, a command buffer each.
+   # (Not the layer: it is not written for several recording threads.)
+   run_bench_threads() {
+      for threads in 2 4 8; do
+         echo "native, $threads threads:"
+         rel "$REL/bin/kgp_scene" 200 20000 256 16384 3 $threads | grep -E "record|rate|objects" || return 1
+         echo "vulkan, $threads threads:"
+         rel "$REL/bin/vk_scene" 200 20000 256 16384 3 $threads 2>/dev/null | grep -E "record|rate|objects" || return 1
+      done
+   }
+   STEP_TAIL=30 step bench_threads run_bench_threads
 
    # GPU time (tests/bench_gpu.c):
    #  - saxpy at full and quarter size: memory-bound in the first window,

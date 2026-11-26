@@ -767,6 +767,64 @@ NVK's 96.6, 105.1, 101.0 and 69.1. Dispatch cost: KoreGP 94.9, 88.5,
 428.9; the 200 x 1000 KoreGP figure was 61 to 62 ns in the two windows
 before, so single runs of that shape move by nearly a factor of two.
 
+## Twentieth window (2026-11-26 00:17): recording threads, on the card
+
+Run by the agent on the owner's instruction once the host was quiet
+(load 1.4 - 1.7, all of it one `Xorg` process that has used a full core
+since it started on 2026-11-20 23:49; no GPU processes). All steps
+passed, host restored.
+
+The 20000-draw frame, three frames in flight, time per frame:
+
+| Recording threads | Native | Plain Vulkan |
+|---|---|---|
+| 1 | 0.71 - 0.85 ms | 1.37 ms |
+| 2 | 0.69 ms | 0.75 ms |
+| 4 | 0.67 ms | 0.65 ms |
+| 8 | 0.68 ms | 0.66 ms |
+
+(One thread native: 0.85 ms in this window with a median record time of
+0.80 ms and a minimum of 0.60; 0.71 ms in the two windows before.)
+
+The GPU's limit for this frame on nouveau is about 0.65 - 0.69 ms. One
+native thread is at or near it; plain Vulkan needs two to four threads to
+reach it, and beyond that the two are the same. So on this frame the
+native path does not raise the frame rate a multi-threaded Vulkan
+renderer reaches: it reaches the same rate with one core instead of two
+to four. A renderer that records on one thread gets the factor of two of
+the eighteenth window.
+
+Recording time alone (wall, median): native 0.42 / 0.41 / 0.31 ms at
+2 / 4 / 8 threads, Vulkan 0.70 / 0.39 / 0.53 ms; noisier than on the shim,
+with maxima above 1 ms.
+
+## Nineteenth window (2026-11-25 23:30): recording threads; timings void
+
+All steps passed, host restored, and both scene programs drew the frame
+correctly from 2, 4 and 8 recording threads on the card. **The timings of
+this window are not usable**: another user's compile was running on the
+host (load average 5.5, four compiler processes at 100% a minute after
+the suite ended). Plain Vulkan's single-thread rate for the 20000-draw
+frame read 2.75 ms where it had read 1.39 ms ten minutes earlier, and the
+threaded runs were slower than one thread for both libraries with
+maxima of 4 to 8 ms. The hardware suite now prints the load before the
+benchmarks.
+
+What stands, from the DRM shim on a quiet host (recording throughput
+only, three frames in flight, 20000 draws):
+
+| Recording threads | Native | Plain Vulkan |
+|---|---|---|
+| 1 | 0.61 ms | 1.44 ms |
+| 2 | 0.38 ms | 0.72 ms |
+| 4 | 0.23 ms | 0.37 ms |
+| 8 | 0.23 ms | 0.40 ms |
+
+and on the proprietary driver, executing, plain Vulkan: 1.36 ms with one
+thread, 0.97 ms with two, four and eight (the GPU's limit there). The
+native frontend showed no sanitizer finding recording on four threads.
+To do: the threaded runs on the card on a quiet host.
+
 ## Eighteenth window (2026-11-25 23:20): the CPU-bound frame
 
 All steps passed, host restored; no fault in the kernel log from the

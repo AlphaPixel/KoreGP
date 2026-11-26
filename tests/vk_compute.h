@@ -16,6 +16,7 @@ struct vkc {
    VkPhysicalDevice pdev;
    VkDevice dev;
    VkQueue queue;
+   uint32_t family;           /* the queue's family */
    VkCommandPool pool;
    VkPipelineLayout layout;   /* one 8-byte push constant: the root pointer */
    uint32_t host_mem_type;
@@ -106,6 +107,7 @@ vkc_init(struct vkc *c, bool transfer_only)
       },
    }, NULL, &c->dev));
    vkGetDeviceQueue(c->dev, family, 0, &c->queue);
+   c->family = family;
 
    VK_OK(vkCreateCommandPool(c->dev, &(VkCommandPoolCreateInfo) {
       .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,

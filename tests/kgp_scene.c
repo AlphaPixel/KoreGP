@@ -6,11 +6,16 @@
  * finished it, as median and range over the frames, then draws one more
  * frame, reads it back and checks every object's colour.
  *
- *   kgp_scene [frames [objects [textures [heap entries [in flight]]]]]
+ *   kgp_scene [frames [objects [textures [heap entries [in flight
+ *              [threads]]]]]]
  *
  * With more than one frame in flight the CPU records the next frame while
  * the GPU draws the previous ones, as a renderer does; the rate is then
- * set by whichever of the two is slower.
+ * set by whichever of the two is slower. With several threads each
+ * records a share of the draws into a command buffer of its own, with
+ * its own render pass over the same target, and the command buffers are
+ * submitted together in order. (Not for kgp_scene_vk: the layer is not
+ * written for several recording threads.)
  *
  * The same source is built against libkoregp_vk.so (kgp_scene_vk), and
  * vk_scene.c is the same frame written against Vulkan: one scene, native,
@@ -30,6 +35,43 @@
 #include <string.h>
 
 #define SPAN(a) ((KgpByteSpan) { a, sizeof(a) })
+
+struct recording {
+   const struct scene *s;
+   KgpQueue queue;
+   KgpRenderPassDesc pass;
+   KgpPipeline *pipeline;
+   void *heap_gpu, *indices_gpu;
+   char *vs_gpu, *ps_gpu;
+   KgpCommandBuffer cbs[SCENE_MAX_THREADS];
+};
+
+/* Thread k's share of the frame. */
+static void
+record_part(void *p, uint32_t k)
+{
+   struct recording *r = p;
+   const struct scene *s = r->s;
+   const uint32_t begin = scene_begin(s, k), end = scene_begin(s, k + 1);
+
+   KgpCommandBuffer cb = kgpStartCommandRecording(r->queue);
+   CHECK(cb);
+   kgpSetActiveTextureHeapPtr(cb, r->heap_gpu, s->heap_n);
+   KgpRenderPassDesc pass = r->pass;
+   if (k > 0)
+      pass.colorTargets[0].load = KGP_LOAD_KEEP;
+   kgpBeginRenderPass(cb, &pass);
+   for (uint32_t i = begin; i < end; i++) {
+      if (i == begin || i % SCENE_RUN == 0)
+         kgpSetPipeline(cb, r->pipeline[i / SCENE_RUN % SCENE_MODES]);
+      kgpDrawIndexedInstanced(cb,
+                              r->vs_gpu + i * sizeof(struct tri_vs_root),
+                              r->ps_gpu + i * sizeof(struct scene_ps_root),
+                              r->indices_gpu, 6, 1);
+   }
+   kgpEndRenderPass(cb);
+   r->cbs[k] = cb;
+}
 
 int
 main(int argc, char **argv)
@@ -122,33 +164,31 @@ main(int argc, char **argv)
    uint64_t *submit = record + s.frames, *frame = submit + s.frames;
    uint64_t start = 0, total = 0;
 
+   struct recording rec = {
+      .s = &s, .queue = queue, .pass = pass, .pipeline = pipeline,
+      .heap_gpu = heap_gpu, .indices_gpu = indices_gpu,
+      .vs_gpu = vs_gpu, .ps_gpu = ps_gpu,
+   };
+   struct scene_pool pool;
+   scene_pool_start(&pool, s.threads, record_part, &rec);
+
    /* The last frame is the one read back; it is not timed. */
    for (uint32_t f = 0; f < SCENE_WARMUP + s.frames + 1; f++) {
       const bool last = f == SCENE_WARMUP + s.frames;
-      const uint64_t w0 = scene_wall_ns(), t0 = tri_cpu_ns();
+      const uint64_t w0 = scene_wall_ns(), t0 = scene_clock(&s);
       if (f == SCENE_WARMUP)
          start = w0;
-      KgpCommandBuffer cb = kgpStartCommandRecording(queue);
-      CHECK(cb);
-      kgpSetActiveTextureHeapPtr(cb, heap_gpu, s.heap_n);
-      kgpBeginRenderPass(cb, &pass);
-      for (uint32_t i = 0; i < s.objects; i++) {
-         if (i % SCENE_RUN == 0)
-            kgpSetPipeline(cb, pipeline[i / SCENE_RUN % SCENE_MODES]);
-         kgpDrawIndexedInstanced(cb, vs_gpu + i * sizeof(*vs_root),
-                                 ps_gpu + i * sizeof(*ps_root),
-                                 indices_gpu, 6, 1);
-      }
-      kgpEndRenderPass(cb);
+      scene_pool_run(&pool);
+      KgpCommandBuffer cb = rec.cbs[s.threads - 1];
       if (last) {
          kgpBarrier(cb, KGP_STAGE_RASTER_COLOR_OUT, KGP_STAGE_TRANSFER,
                     KGP_HAZARD_NONE);
          kgpCopyFromTexture(cb, target, 0, 0,
                             kgpHostToDevicePointer(dev, out), s.size * 4);
       }
-      const uint64_t t1 = tri_cpu_ns();
-      CHECK(kgpSubmit(queue, &cb, 1, done, f + 1));
-      const uint64_t t2 = tri_cpu_ns();
+      const uint64_t t1 = scene_clock(&s);
+      CHECK(kgpSubmit(queue, rec.cbs, s.threads, done, f + 1));
+      const uint64_t t2 = scene_clock(&s);
       /* Frame f signals f + 1. Keep `depth` frames in flight, except at
        * the end of the timed frames and of the program.
        */
@@ -165,6 +205,7 @@ main(int argc, char **argv)
          frame[f - SCENE_WARMUP] = scene_wall_ns() - w0;
       }
    }
+   scene_pool_stop(&pool);
    scene_report(&s, record, submit, frame, total);
 
    int ret = 0;
