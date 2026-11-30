@@ -821,8 +821,8 @@ same core to hold its frequency up, six runs gave 105.2 to 105.4 us and
 the frame went from 0.84-0.94 ms to 0.80 ms. So: with frames in flight
 the figures are steady and are the ones to quote; at one in flight the
 low figure of a set is the true one, and a spread of up to 1.8 times is
-the governor. The suite does not hold the frequency up; the governor is
-the owner's setting and is left alone.
+the governor. The suite does not hold the frequency up, and the
+governor is left as it is.
 
 ## Twenty-first window (2026-11-30 16:10): the real scene on the card
 
@@ -906,10 +906,8 @@ GPU, and more passes or a bigger world add GPU cost as well.
 
 ## Twentieth window (2026-11-26 00:17): recording threads, on the card
 
-Run by the agent on the owner's instruction once the host was quiet
-(load 1.4 - 1.7, all of it one `Xorg` process that has used a full core
-since it started on 2026-11-20 23:49; no GPU processes). All steps
-passed, host restored.
+Run once the host was quiet (load average 1.4 - 1.7, one core busy with
+unrelated work; no GPU processes). All steps passed, host restored.
 
 The 20000-draw frame, three frames in flight, time per frame:
 
@@ -939,9 +937,8 @@ with maxima above 1 ms.
 
 All steps passed, host restored, and both scene programs drew the frame
 correctly from 2, 4 and 8 recording threads on the card. **The timings of
-this window are not usable**: another user's compile was running on the
-host (load average 5.5, four compiler processes at 100% a minute after
-the suite ended). Plain Vulkan's single-thread rate for the 20000-draw
+this window are not usable**: the host was busy with other work (load
+average 5.5 a minute after the suite ended). Plain Vulkan's single-thread rate for the 20000-draw
 frame read 2.75 ms where it had read 1.39 ms ten minutes earlier, and the
 threaded runs were slower than one thread for both libraries with
 maxima of 4 to 8 ms. The hardware suite now prints the load before the

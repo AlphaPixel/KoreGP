@@ -198,8 +198,8 @@ if [ -x "$REL/bin/bench_dispatch" ]; then
    benchl() {
       VK_DRIVER_FILES="$REL/share/vulkan/icd.d/nouveau_icd.x86_64.json" LD_LIBRARY_PATH="$REL/lib/x86_64-linux-gnu" "$REL/bin/bench_dispatch_vk" "$@"
    }
-   # What else the host is doing: timings taken beside someone's compile
-   # job are not worth keeping (nineteenth window).
+   # What else the host is doing: timings taken on a busy host
+   # are not worth keeping (nineteenth window).
    busy() { uptime; ps -eo pcpu,comm --sort=-pcpu | head -4; }
    STEP_TAIL=5 step load_before_bench busy
    STEP_TAIL=8 step bench run_bench
