@@ -70,3 +70,6 @@ Testing/
 
 # Notes that are not for the public repository
 docs/internal/
+
+# Downloaded scenes (see docs/scene.md)
+assets/

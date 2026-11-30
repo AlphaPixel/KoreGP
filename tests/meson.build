@@ -60,6 +60,7 @@ foreach name, file : {'tri_vs' : 'tri.vert', 'tri_ps' : 'tri.frag',
                       'tri_ts' : 'tri.task',
                       'noapi_vs' : 'noapi.vert', 'noapi_ps' : 'noapi.frag',
                       'noapi_cs' : 'noapi.comp', 'scene_ps' : 'scene.frag',
+                      'real_vs' : 'real.vert', 'real_ps' : 'real.frag',
                       'bad_ps_push' : 'bad_ps_push.frag'}
   kgp_spv += {
     name : custom_target(
@@ -105,6 +106,8 @@ kgp_tests = {
                  kgp_spv['noapi_cs']],
   'kgp_validate' : [kgp_spv['saxpy'], kgp_spv['heap_fetch']],
   'kgp_scene' : [kgp_spv['tri_vs'], kgp_spv['scene_ps']],
+  # Skipped (exit 77) unless KGP_REAL_SCENE names a baked scene.
+  'kgp_real' : [kgp_spv['real_vs'], kgp_spv['real_ps']],
 }
 
 kgp_exes = {}
@@ -112,7 +115,7 @@ foreach name, generated : kgp_tests
   exe = executable(
     name,
     [name + '.c', generated],
-    dependencies : idep_koregp,
+    dependencies : [idep_koregp, dep_m],
     install : true,
   )
   test(name, exe, suite : ['koregp-offline'], env : kgp_offline_env,
@@ -122,7 +125,7 @@ foreach name, generated : kgp_tests
   # The same program on the Vulkan layer (scripts/host/layered-suite.sh).
   if dep_vulkan_loader.found()
     executable(name + '_vk', [name + '.c', generated],
-               dependencies : idep_koregp_vk, install : true)
+               dependencies : [idep_koregp_vk, dep_m], install : true)
   endif
 endforeach
 
@@ -259,6 +262,20 @@ if dep_vulkan_loader.found()
        suite : ['koregp-offline'], env : kgp_vk_offline_env,
        depends : [libnouveau_noop_drm_shim, libvulkan_nouveau, _dev_icd])
   test('vk_scene', vk_scene,
+       suite : ['koregp-hardware'], env : kgp_vk_env,
+       depends : [libvulkan_nouveau, _dev_icd])
+  # kgp_real's frame in plain Vulkan.
+  vk_real = executable(
+    'vk_real',
+    ['vk_real.c', kgp_spv['real_vs'], kgp_spv['real_ps']],
+    dependencies : [dep_vulkan_loader, dep_m],
+    include_directories : inc_koregp,
+    install : true,
+  )
+  test('vk_real', vk_real,
+       suite : ['koregp-offline'], env : kgp_vk_offline_env,
+       depends : [libnouveau_noop_drm_shim, libvulkan_nouveau, _dev_icd])
+  test('vk_real', vk_real,
        suite : ['koregp-hardware'], env : kgp_vk_env,
        depends : [libvulkan_nouveau, _dev_icd])
 

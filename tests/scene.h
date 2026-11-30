@@ -149,6 +149,25 @@ scene_wall_ns(void)
    return (uint64_t)ts.tv_sec * 1000000000ull + ts.tv_nsec;
 }
 
+/* Start-up: prints the wall time and the process's CPU time (all its
+ * threads, the driver's included) since the previous call. NULL starts
+ * the clock.
+ */
+static inline void
+scene_mark(const char *what)
+{
+   static uint64_t wall, cpu;
+   struct timespec ts;
+   clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
+   const uint64_t c = (uint64_t)ts.tv_sec * 1000000000ull + ts.tv_nsec;
+   const uint64_t w = scene_wall_ns();
+   if (what)
+      printf("   start   %-10s %9.2f ms wall, %9.2f ms cpu\n", what,
+             (w - wall) / 1e6, (c - cpu) / 1e6);
+   wall = w;
+   cpu = c;
+}
+
 /* The clock for "record" and "submit": this thread's CPU time, or with
  * several recording threads the wall time, which is what the frame waits
  * for.

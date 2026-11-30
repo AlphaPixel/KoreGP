@@ -178,7 +178,9 @@ main(int argc, char **argv)
    const struct scene s = scene_args(argc, argv);
    const VkImageSubresourceLayers layers = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
    struct vkc c;
+   scene_mark(NULL);
    vkc_init(&c, false);
+   scene_mark("device");
    VkCommandBuffer cmd = vkc_cmd_alloc(&c);
    /* A command pool per recording thread; per frame in flight a fence and
     * a command buffer from each pool.
@@ -391,6 +393,7 @@ main(int argc, char **argv)
       .vs_roots = vrb.addr, .ps_roots = prb.addr,
    };
    struct scene_pool workers;
+   scene_mark("setup");
    scene_pool_start(&workers, s.threads, record_part, &rec);
    uint64_t *record = calloc(s.frames * 3, sizeof(*record));
    CHECK(record);
@@ -442,6 +445,8 @@ main(int argc, char **argv)
       }
       if (f + 1 == SCENE_WARMUP + s.frames)
          total = scene_wall_ns() - start;
+      if (f == 0)
+         scene_mark("frame 1");
       if (f >= SCENE_WARMUP && !last) {
          record[f - SCENE_WARMUP] = t1 - t0;
          submit[f - SCENE_WARMUP] = t2 - t1;

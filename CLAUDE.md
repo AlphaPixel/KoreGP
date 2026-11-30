@@ -9,6 +9,7 @@ Read before working:
 - `docs/plan.md` — milestones, task breakdown, what is done.
 - `docs/nvk-mapping.md` — the spec restated in NVIDIA terms, with deltas D1–D9.
 - `docs/results-n1.md` — what has been measured, and on what.
+- `docs/scene.md` — the downloaded scene `kgp_real`/`vk_real` draw, and how to bake it.
 - `docs/test-host.md` — **the rules for the test host. Not optional.**
 
 ## Test host rules (summary; `docs/test-host.md` is authoritative)

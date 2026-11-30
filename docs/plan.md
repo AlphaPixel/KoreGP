@@ -137,6 +137,19 @@ meet the rule (one command pool, unlocked lists). Open: per-allocation
 memory placement and a command pool per thread in the layer; a loaded
 scene.
 
+A real scene (2026-11-26; `scene.md`, `results-n1.md`): `kgp_real` and
+`vk_real` draw Bistro's exterior, 1,591 draws and 2.8 million triangles,
+with depth, mips and per-frame matrices; 93 offline tests pass. Measured
+on the shim, on the proprietary driver, and on the card in the
+twenty-first window (2026-11-30): same picture as NVK, same frame time
+(0.74 ms, GPU-bound), half the recording CPU (58 against 108 us). Start-up measured too: equal, but `libkoregp.so` has no
+pipeline disk cache (low risk to add; Mesa's `disk_cache`). Open, none
+blocking another:
+block-compressed texture formats in `kgp.h` (medium risk; the bake scales
+textures down for want of them); culling and a second pass in the two
+programs, to bring the draw count to a renderer's (low risk); the layer
+items above.
+
 Added after the thirteenth window (2026-11-25; 88 offline tests pass,
 also under `KGP_DEBUG=1`, and the new programs are clean under the
 sanitizers). All of it ran on the GPU in the fourteenth window: the tests

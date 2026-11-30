@@ -767,6 +767,143 @@ NVK's 96.6, 105.1, 101.0 and 69.1. Dispatch cost: KoreGP 94.9, 88.5,
 428.9; the 200 x 1000 KoreGP figure was 61 to 62 ns in the two windows
 before, so single runs of that shape move by nearly a factor of two.
 
+## Start-up, code size, and the outlier (2026-11-30, no window)
+
+**Start-up.** The four scene programs now print `start` lines
+(`scene_mark` in `tests/scene.h`): wall and process CPU time for creating
+the device, uploading (the real scene only), the rest of the set-up
+(pipelines, targets, roots) and the first frame. Reading the scene file
+is not counted. Release build on the shim, so this is the CPU's side
+only; nothing executes. Three runs, all within a few percent:
+
+| Bistro, ms of CPU | Native | Plain Vulkan (NVK) |
+|---|---|---|
+| device | 2.0 | 7.3 |
+| upload (277 MB staged and copied) | 55 | 62 |
+| set-up, two pipelines | 11 | 7 (11 with `MESA_SHADER_CACHE_DISABLE=true`) |
+| first frame | 0.27 | 0.46 |
+| sum | 68 | 77 (81) |
+
+The generated scene, four pipelines: native device 2.9, set-up 8.2; NVK
+device 8.8, set-up 2.3 (9.8 with the cache off).
+
+Start-up is the same to within a tenth, and it is the copying of the
+assets, which no API changes. Native creates its device 5 ms sooner.
+NVK compiles a pipeline no faster, but it has Mesa's disk cache and
+`libkoregp.so` has none, so on a second run NVK's pipelines cost a
+quarter (generated scene) to two thirds (Bistro) of native's. That is
+the one place native is behind, and it is a missing feature, not a
+property of the API. For scale, the proprietary driver executing the
+same Vulkan program: device 240 to 300 ms, upload 181 ms, set-up 13 ms.
+
+**Code size.** Lines of the test programs, each pair drawing the same
+frame:
+
+| | Native | Plain Vulkan |
+|---|---|---|
+| `kgp_real.c` / `vk_real.c` | 328 | 643 |
+| `kgp_scene.c` / `vk_scene.c` | 237 | 486 |
+
+About half, the same factor as the recording time. The driver is not
+smaller: `libkoregp.so` is 23.65 MB and `libvulkan_nouveau.so` 23.62 MB,
+release build, because both carry the same compiler and image library.
+
+**The outlier** (one native run of the twenty-first window recording in
+105 us instead of 58, at one frame in flight): CPU frequency scaling,
+not the driver. The host runs the `schedutil` governor between 2.2 and
+4.0 GHz, and at one frame in flight the recording thread works for a
+tenth of the frame and sleeps for the rest, so the governor sometimes
+leaves its core at the low end; 105/58 is the ratio of the two
+frequencies. Reproduced without a window with `vk_real 300 1 1` on the
+proprietary driver, pinned to one core: six runs gave record medians of
+106, 118, 119, 133, 192 and 193 us; with a `nice -n 19` busy loop on the
+same core to hold its frequency up, six runs gave 105.2 to 105.4 us and
+the frame went from 0.84-0.94 ms to 0.80 ms. So: with frames in flight
+the figures are steady and are the ones to quote; at one in flight the
+low figure of a set is the true one, and a spread of up to 1.8 times is
+the governor. The suite does not hold the frequency up; the governor is
+the owner's setting and is left alone.
+
+## Twenty-first window (2026-11-30 16:10): the real scene on the card
+
+`w0.sh swap`, all hardware steps passed, host restored. New in this window
+is `bench_real`: Bistro's exterior (next section) through `kgp_real`
+(native) and `vk_real` (NVK), release build, 300 frames, three runs each.
+
+**The picture is the same.** Native and NVK frames, 1920x1080: 0 of
+6,220,800 channel values differ by more than 2. The scene covers 98% of
+the frame.
+
+| in flight, threads | | Native | Plain Vulkan (NVK) |
+|---|---|---|---|
+| 1, 1 | frame | 0.83, 0.87 ms (one run 1.06) | 0.88, 0.89, 0.91 ms |
+| 3, 1 | frame | 0.742, 0.742, 0.743 ms | 0.745, 0.745, 0.749 ms |
+| 3, 4 | frame | 0.764 to 0.768 ms | 0.764 to 0.765 ms |
+| any, 1 | record | 58 us | 108 us |
+| 3, 4 | record | 77 to 80 us | 68 to 89 us |
+
+The prediction held. With frames in flight the GPU sets the rate, about
+0.74 ms (1,350 frames a second), and the two are equal to within a
+percent. Native records the frame in half the CPU time, 0.05 ms less on
+one core, and that shows in the frame time only when the program waits
+for each frame (one in flight), where native is about 0.05 ms faster.
+Four recording threads make both slower: 1,591 draws are too few to
+split. One native run at one in flight recorded in 105 us and ran at
+1.06 ms; the other two did not. It is CPU frequency scaling: see the
+section above.
+
+The other steps repeat the earlier windows: 20,000 generated draws at
+three in flight, native 0.71 ms against NVK 1.54 ms on one thread, equal
+from four threads up.
+
+What it says about usefulness: on a scene of the size renderers are
+benchmarked with, drawn in one pass, the native path gives the same
+frame rate as Vulkan and saves a twentieth of a millisecond of one core
+per frame. The saving grows with the draw count, not with the scene's
+triangles or pixels.
+
+## A real scene (2026-11-26, before the window)
+
+`kgp_real` and `vk_real` draw the exterior of Amazon Lumberyard Bistro
+(`scene.md`: where it comes from, its licence, what the bake drops):
+2,829,226 triangles in 1,591 draws, 132 mip-mapped textures through the
+two heaps, 189 draws alpha-tested, a depth target, 1920x1080, and a camera
+that turns, so that every draw's vertex root (its matrix) is rewritten
+every frame. That write is part of "record" in both programs.
+
+Run on the card in the twenty-first window, above. What was measured before it, without a window:
+
+**It draws, and the layer draws the same picture.** On the proprietary
+driver `vk_real` and `kgp_real_vk` (the same source as `kgp_real`, on the
+layer) produce the same 1920x1080 frame, byte for byte. That checks the
+layer and both programs against each other; the native path's picture
+waits for a window (`bench_real` compares it with `vk_real`'s).
+
+**Recording CPU, release build, on the shim** (nothing executes, nvidia
+bound, load about 1.7):
+
+| | Native | Plain Vulkan |
+|---|---|---|
+| record one frame, one thread | 55 us | 108 us |
+| per draw | 35 ns | 68 ns |
+| four recording threads | 51 us | 75 us |
+
+The same factor of two as the generated scene. With 1,591 draws threads
+gain little: the frame is too short to split.
+
+**The frame on the proprietary driver, plain Vulkan:** 0.61 ms with three
+frames in flight (about 1,600 frames a second), on one recording thread
+or four alike; recording takes 0.11 to 0.2 ms of it. The GPU sets the
+rate.
+
+What this predicts for the card, to be confirmed in a window: the frame
+is GPU-bound by a wide margin, so native and plain Vulkan will show the
+same frame time, and native will spend about 0.05 ms less CPU per frame
+on one core. A scene of this kind, drawn once per frame, is not where the
+recording cost matters; it would take about six times the draws at no extra
+GPU cost before one thread of plain Vulkan recording caught up with this
+GPU, and more passes or a bigger world add GPU cost as well.
+
 ## Twentieth window (2026-11-26 00:17): recording threads, on the card
 
 Run by the agent on the owner's instruction once the host was quiet

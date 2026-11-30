@@ -74,3 +74,11 @@ kgp_offline() {
    NOUVEAU_CHIPSET=164 \
    kgp_run "$@"
 }
+
+# The baked scene for kgp_real and vk_real, if it has been copied here
+# (docs/scene.md); without it those two are skipped.
+if [ -f "$KGP_ROOT/assets/exterior.kscene" ]; then
+   export KGP_REAL_SCENE="$KGP_ROOT/assets/exterior.kscene"
+   # In the street, at head height and a bit.
+   export KGP_REAL_EYE="${KGP_REAL_EYE:--10 -10 3}"
+fi

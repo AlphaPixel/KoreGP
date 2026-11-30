@@ -260,6 +260,26 @@ if [ -x "$REL/bin/bench_dispatch" ]; then
    }
    STEP_TAIL=30 step bench_threads run_bench_threads
 
+   # A scene somebody else made (docs/scene.md), if it has been copied
+   # here: the same picture from native and plain Vulkan, then three runs
+   # of each, waiting for every frame and with three in flight, on one
+   # recording thread and on four.
+   run_bench_real() {
+      [ -n "$KGP_REAL_SCENE" ] || { echo "no scene here, skipped"; return 0; }
+      KGP_REAL_PPM="$LOG/real_native.ppm" rel "$REL/bin/kgp_real" 20 || return 1
+      KGP_REAL_PPM="$LOG/real_vulkan.ppm" rel "$REL/bin/vk_real" 20 2>/dev/null || return 1
+      python3 "$(dirname "$0")/compare-ppm.py" "$LOG/real_native.ppm" "$LOG/real_vulkan.ppm" || return 1
+      for shape in "1 1" "3 1" "3 4"; do
+         for _ in 1 2 3; do
+            echo "native, in flight and threads $shape:"
+            rel "$REL/bin/kgp_real" 300 $shape | grep -E "record|rate" || return 1
+            echo "vulkan, in flight and threads $shape:"
+            rel "$REL/bin/vk_real" 300 $shape 2>/dev/null | grep -E "record|rate" || return 1
+         done
+      done
+   }
+   STEP_TAIL=90 step bench_real run_bench_real
+
    # GPU time (tests/bench_gpu.c):
    #  - saxpy at full and quarter size: memory-bound in the first window,
    #    and if so the time scales with the elements;

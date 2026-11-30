@@ -78,7 +78,9 @@ main(int argc, char **argv)
 {
    const struct scene s = scene_args(argc, argv);
 
+   scene_mark(NULL);
    KgpDevice dev = kgpCreateDevice(0);
+   scene_mark("device");
    CHECK(dev);
    KgpQueue queue = kgpGetQueue(dev);
 
@@ -170,6 +172,7 @@ main(int argc, char **argv)
       .vs_gpu = vs_gpu, .ps_gpu = ps_gpu,
    };
    struct scene_pool pool;
+   scene_mark("setup");
    scene_pool_start(&pool, s.threads, record_part, &rec);
 
    /* The last frame is the one read back; it is not timed. */
@@ -199,6 +202,8 @@ main(int argc, char **argv)
          CHECK(kgpWaitSemaphore(dev, done, wait_for, KGP_TEST_TIMEOUT_NS));
       if (f + 1 == SCENE_WARMUP + s.frames)
          total = scene_wall_ns() - start;
+      if (f == 0)
+         scene_mark("frame 1");
       if (f >= SCENE_WARMUP && !last) {
          record[f - SCENE_WARMUP] = t1 - t0;
          submit[f - SCENE_WARMUP] = t2 - t1;
